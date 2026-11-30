@@ -1,0 +1,11 @@
+{
+  "name": "taxireserva-gemini",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "1.4.0"
+  },
+  "scripts": {
+    "test": "node --check src/index.mjs && node --test src/tools.test.mjs"
+  }
+}
