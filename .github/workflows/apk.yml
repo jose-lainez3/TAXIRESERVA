@@ -65,7 +65,7 @@ jobs:
           fi
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk dist/TaxiReserva.apk
-          python3 -c 'import json, os, hashlib; from pathlib import Path; p=Path("dist/TaxiReserva.apk"); Path("dist/update.json").write_text(json.dumps(dict(applicationId="com.taxisurfcity.agenda",versionCode=int(os.environ["APP_VERSION_CODE"]),versionName=os.environ["APP_VERSION_NAME"],sha256=hashlib.sha256(p.read_bytes()).hexdigest())))'
+          python3 -c 'import json, os, hashlib; from pathlib import Path; p=Path("dist/TaxiReserva.apk"); Path("dist/update.json").write_text(json.dumps(dict(applicationId="com.taxisurfcity.agenda",versionCode=int(os.environ["APP_VERSION_CODE"]),versionName=os.environ["APP_VERSION_NAME"],size=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest())))'
       - uses: actions/upload-artifact@v4
         with:
           name: TaxiReserva
@@ -95,4 +95,48 @@ jobs:
             echo "Release $TAG already exists; leaving its published APK unchanged."
           else
             gh release create "$TAG" TaxiReserva.apk update.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "TaxiReserva $TAG" --generate-notes --latest
+          fi
+  publish-public:
+    if: github.ref == 'refs/heads/main'
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency:
+      group: taxireserva-public-updates
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: TaxiReserva
+      - name: Publish signed APK to public update channel
+        env:
+          GH_TOKEN: ${{ secrets.UPDATES_PUBLISH_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo '::warning::Public distribution not configured. Create TAXIRESERVA-UPDATES and set UPDATES_PUBLISH_TOKEN in the private source repository.'
+            exit 0
+          fi
+          DEST="jose-lainez3/TAXIRESERVA-UPDATES"
+          [[ "$(gh repo view "$DEST" --json visibility --jq .visibility)" == PUBLIC ]]
+          CODE="$(python3 -c 'import json; print(json.load(open("update.json"))["versionCode"])')"
+          [[ "$CODE" =~ ^[0-9]+$ ]]
+          TAG="v1.0.$CODE"
+          LATEST="$(gh release list --repo "$DEST" --limit 100 --json tagName,isDraft,isPrerelease --jq '[.[] | select(.isDraft == false and .isPrerelease == false) | .tagName | select(test("^v1\\.0\\.[0-9]+$")) | split(".")[-1] | tonumber] | max // 0')"
+          if (( LATEST > CODE )); then
+            echo 'A newer public version already exists.'
+            exit 0
+          fi
+          if gh release view "$TAG" --repo "$DEST" >/dev/null 2>&1; then
+            if [[ "$(gh release view "$TAG" --repo "$DEST" --json isDraft --jq .isDraft)" == true ]]; then
+              gh release upload "$TAG" TaxiReserva.apk update.json --repo "$DEST" --clobber
+              gh release edit "$TAG" --repo "$DEST" --draft=false --latest
+            else
+              echo "Public release $TAG already exists; leaving it unchanged."
+            fi
+          else
+            gh release create "$TAG" TaxiReserva.apk update.json --repo "$DEST" --draft --title "TaxiReserva $TAG" --notes "Actualización Android firmada de TaxiReserva. Instala sobre la versión existente."
+            gh release edit "$TAG" --repo "$DEST" --draft=false --latest
           fi
