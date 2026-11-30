@@ -59,6 +59,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/booking-tests"
           javac -d "$RUNNER_TEMP/booking-tests" app/src/main/java/com/taxisurfcity/agenda/BookingRules.java tests/BookingRulesTest.java
           java -cp "$RUNNER_TEMP/booking-tests" com.taxisurfcity.agenda.BookingRulesTest
+      - name: Test conversational voice booking
+        run: |
+          mkdir -p "$RUNNER_TEMP/voice-tests"
+          javac -d "$RUNNER_TEMP/voice-tests" app/src/main/java/com/taxisurfcity/agenda/TripParser.java app/src/main/java/com/taxisurfcity/agenda/VoiceBookingFlow.java tests/VoiceBookingFlowTest.java
+          java -cp "$RUNNER_TEMP/voice-tests" com.taxisurfcity.agenda.VoiceBookingFlowTest
       - name: Build signed production APK
         run: |
           gradle --no-daemon lintRelease assembleRelease
