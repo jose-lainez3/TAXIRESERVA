@@ -20,8 +20,10 @@ final class TripParser {
         Draft d=new Draft();String s=input.trim(),p=plain(s);
         // Route matching preserves place spelling and accents. Stop at a recognized clause.
         String end="(?=\\s*(?:[,;]|$|\\b(?:a\\s+las?|hoy|ma[ñn]ana|pasado\\s+ma[ñn]ana|para\\s+(?:"+NUMBER+")\\s+(?:pasajeros?|personas?)|con\\s+(?:"+NUMBER+")\\s+(?:pasajeros?|personas?)|(?:"+NUMBER+")\\s+(?:pasajeros?|personas?)|por\\s+(?:\\$\\s*)?\\d|tarifa|conductor|chofer|ch[oó]fer)\\b))";
-        Matcher route=Pattern.compile("\\b(?:desde|de)\\s+(.+?)\\s+(?:hacia|hasta|al|a)\\s+(.+?)"+end,Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE).matcher(s);
-        if(route.find()){d.origin=place(route.group(1));d.destination=place(route.group(2));}
+        Matcher route=Pattern.compile("\\bdesde\\s+(.+?)\\s+(?:hacia|hasta|al|a)\\s+(.+?)"+end,Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE).matcher(s);
+        boolean found=route.find();
+        if(!found){route=Pattern.compile("\\bde\\s+(?!la\\s+(?:ma[ñn]ana|tarde|noche|madrugada)\\b)(.+?)\\s+(?:hacia|hasta|al|a)\\s+(.+?)"+end,Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE).matcher(s);found=route.find();}
+        if(found){d.origin=place(route.group(1));d.destination=place(route.group(2));}
         String passengers=group(p,"\\b("+NUMBER+")\\s+(?:pasajeros?|personas?)\\b",1);
         int n=number(passengers);if(n>0&&n<=100)d.passengers=Integer.toString(n);
         String amount=group(p,"\\$\\s*(\\d+(?:[.,]\\d{1,2})?)",1);
