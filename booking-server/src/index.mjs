@@ -1,38 +1,36 @@
 import { DurableObject } from "cloudflare:workers";
-import { validBooking, fingerprint, overlapMessage } from "./rules.mjs";
+import { validBooking, fingerprint, overlapMessage, resolveAccount, accountNamespace } from "./rules.mjs";
 const response=(data,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"no-store"}});
 const base="https://www.googleapis.com/calendar/v3/";
 async function google(token,path,method="GET",body){
   return fetch(base+path,{method,redirect:"error",signal:AbortSignal.timeout(12000),headers:{Authorization:token,"Content-Type":"application/json"},...(body?{body:JSON.stringify(body)}:{})});
 }
-async function authorize(token,env){
-  let page="",owner=false,calendar=false;
+async function authorize(token,calendar,env){
+  let page="";const calendars=[];
   do {
     const r=await google(token,"users/me/calendarList?maxResults=250&showHidden=true"+(page?"&pageToken="+encodeURIComponent(page):""));
-    if(!r.ok)return false;
+    if(!r.ok)return null;
     const j=await r.json();
-    for(const c of j.items||[]){
-      if(c.primary&&c.id===env.BOOKING_OWNER)owner=true;
-      if(c.id===env.BOOKING_CALENDAR&&["owner","writer"].includes(c.accessRole))calendar=true;
-    }
+    calendars.push(...(j.items||[]));
     page=j.nextPageToken||"";
   }while(page);
-  return owner&&calendar;
+  return resolveAccount(calendars,calendar,env.BOOKING_ALLOWED_ACCOUNTS);
 }
 export default {
   async fetch(request,env){
     const u=new URL(request.url);
-    if(request.method==="GET"&&u.pathname==="/health")return response({service:"TaxiReserva",configured:!!(env.BOOKING_OWNER&&env.BOOKING_CALENDAR)});
+    if(request.method==="GET"&&u.pathname==="/health")return response({service:"TaxiReserva",configured:!!env.BOOKINGS,mode:"independent-accounts"});
     if(request.method!=="POST"||u.pathname!=="/v1/reservations")return response({message:"Ruta no disponible"},404);
-    if(!env.BOOKING_OWNER||!env.BOOKING_CALENDAR)return response({message:"Servidor sin configurar"},503);
     const token=request.headers.get("Authorization")||"";
     if(!/^Bearer [^\s]+$/.test(token)||token.length>8192)return response({message:"Autorización Google requerida"},401);
     try{
-      if(!await authorize(token,env))return response({message:"Cuenta o calendario no autorizado"},403);
       const raw=await request.text();if(raw.length>20000)return response({message:"Solicitud demasiado grande"},413);
       let b;try{b=JSON.parse(raw)}catch{return response({message:"JSON inválido"},400)}
-      if(!validBooking(b,Date.now())||b.calendar!==env.BOOKING_CALENDAR)return response({message:"Datos de reserva o calendario inválidos"},400);
-      return await env.BOOKINGS.get(env.BOOKINGS.idFromName("taxireserva")).fetch("https://internal/reserve",{method:"POST",headers:{Authorization:token,"Content-Type":"application/json"},body:JSON.stringify(b)});
+      if(!validBooking(b,Date.now()))return response({message:"Datos de reserva o calendario inválidos"},400);
+      const account=await authorize(token,b.calendar,env);
+      if(!account)return response({message:"La cuenta no está autorizada o el calendario no es de su propiedad."},403);
+      const namespace=await accountNamespace(account);
+      return await env.BOOKINGS.get(env.BOOKINGS.idFromName(namespace)).fetch("https://internal/reserve",{method:"POST",headers:{Authorization:token,"Content-Type":"application/json"},body:JSON.stringify(b)});
     }catch{return response({message:"No se pudo verificar o confirmar la reserva. No utilices otro canal para reintentar."},503)}
   }
 };

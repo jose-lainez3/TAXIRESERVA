@@ -13,3 +13,21 @@ export function overlapMessage(a,b){
   const format=new Intl.DateTimeFormat("es-SV",{dateStyle:"short",timeStyle:"short",timeZone:"America/El_Salvador"});
   return "Ya hay una reserva protegida de "+format.format(a)+" a "+format.format(b)+".";
 }
+
+// Derive identity only from Google's authenticated calendar list, never client input.
+export function resolveAccount(calendars,requested,allowlist){
+  const principal=calendars.find(c=>c.primary===true&&c.accessRole==="owner"&&typeof c.id==="string"&&c.id.length>0);
+  const owned=calendars.some(c=>c.id===requested&&c.accessRole==="owner");
+  if(!principal||!owned)return null;
+  const account=principal.id.trim().toLowerCase();
+  if(!account)return null;
+  if(allowlist&&String(allowlist).trim()){
+    const allowed=String(allowlist).split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
+    if(!allowed.includes(account))return null;
+  }
+  return account;
+}
+export async function accountNamespace(account){
+  const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(account));
+  return "account-v1:"+Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join("");
+}
