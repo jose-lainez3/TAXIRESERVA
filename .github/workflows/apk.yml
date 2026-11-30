@@ -57,7 +57,8 @@ jobs:
       - name: Build signed production APK
         run: |
           gradle --no-daemon lintRelease assembleRelease
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk | tee "$RUNNER_TEMP/signing-cert.txt"
+          { echo '### Google OAuth Android: certificado de firma público'; grep -E 'certificate SHA-1 digest|certificate SHA-256 digest' "$RUNNER_TEMP/signing-cert.txt"; } >> "$GITHUB_STEP_SUMMARY"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/release/app-release.apk > "$RUNNER_TEMP/apk-info.txt"
           if grep -q 'application-debuggable' "$RUNNER_TEMP/apk-info.txt"; then
             echo '::error::The APK is debuggable; refusing to publish.'

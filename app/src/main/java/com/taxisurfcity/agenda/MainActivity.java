@@ -58,11 +58,17 @@ public class MainActivity extends Activity {
     private long selected=-1;
     private SharedPreferences prefs;
     private UpdateManager updates;
+    private GoogleCalendar google;
+    private boolean googleBusy=false,googleForeground=false,googleReady=false,googleSaving=false;
+    private long googleGeneration=0,googleReadAt=0;
+    private String googleMessage="Sin consultar Google";
+    private final ArrayList<Event> googleEvents=new ArrayList<>();
+    private final Runnable googleTick=new Runnable(){public void run(){if(googleForeground&&google.enabled()){refreshGoogle(false);calendarHandler.postDelayed(this,10000);}}};
     private static class Cal { final long id; final String label,account,type; final boolean synced,primary; Cal(long id,String label,String account,String type,boolean synced,boolean primary){this.id=id;this.label=label;this.account=account;this.type=type;this.synced=synced;this.primary=primary;} public String toString(){return label;} }
-    private static class Event { long id,begin,end,calendarId; String title,location,description,calendarName; boolean allDay; }
-    @Override public void onCreate(Bundle b){ super.onCreate(b); prefs=getSharedPreferences("agenda",MODE_PRIVATE); selected=prefs.getLong("calendar",-1); allCalendars=prefs.getBoolean("allCalendars",true); start=LocalDateTime.now(zone).plusHours(1).withMinute(0).withSecond(0).withNano(0);end=start.plusHours(1); updates=new UpdateManager(this); build(); }
-    @Override protected void onResume(){ super.onResume(); if(status!=null&&hasPerms()){loadCalendars();observeCalendar();requestCalendarSync(selectedCalendar(),false);} if(updates!=null)updates.resume(); }
-    @Override protected void onPause(){if(updates!=null)updates.pause();calendarHandler.removeCallbacks(reload);calendarHandler.removeCallbacks(calendarTick);if(observing){getContentResolver().unregisterContentObserver(calendarObserver);observing=false;}super.onPause();}
+    private static class Event { long id,begin,end,calendarId; String title,location,description,calendarName,googleLink; boolean allDay; }
+    @Override public void onCreate(Bundle b){ super.onCreate(b); prefs=getSharedPreferences("agenda",MODE_PRIVATE); selected=prefs.getLong("calendar",-1); allCalendars=prefs.getBoolean("allCalendars",true); start=LocalDateTime.now(zone).plusHours(1).withMinute(0).withSecond(0).withNano(0);end=start.plusHours(1); updates=new UpdateManager(this); google=new GoogleCalendar(this); build(); }
+    @Override protected void onResume(){ super.onResume(); googleForeground=true;if(status!=null&&hasPerms()&&!google.enabled()){loadCalendars();observeCalendar();requestCalendarSync(selectedCalendar(),false);} if(google.enabled()){refreshGoogle(false);calendarHandler.removeCallbacks(googleTick);calendarHandler.postDelayed(googleTick,10000);} if(updates!=null)updates.resume(); }
+    @Override protected void onPause(){googleForeground=false;calendarHandler.removeCallbacks(googleTick);if(updates!=null)updates.pause();calendarHandler.removeCallbacks(reload);calendarHandler.removeCallbacks(calendarTick);if(observing){getContentResolver().unregisterContentObserver(calendarObserver);observing=false;}super.onPause();}
     private void observeCalendar(){if(!hasPerms()||observing)return;try{getContentResolver().registerContentObserver(Events.CONTENT_URI,true,calendarObserver);getContentResolver().registerContentObserver(CalendarContract.CONTENT_URI,true,calendarObserver);observing=true;}catch(Exception e){getContentResolver().unregisterContentObserver(calendarObserver);}calendarHandler.removeCallbacks(calendarTick);calendarHandler.postDelayed(calendarTick,30000);}
     private Cal selectedCalendar(){for(Cal c:choices)if(c.id==selected)return c;return null;}
     private boolean remote(Cal c){return c!=null&&c.synced&&c.account!=null&&!c.account.isEmpty()&&c.type!=null&&!c.type.isEmpty()&&!"LOCAL".equalsIgnoreCase(c.type);}
@@ -91,6 +97,7 @@ public class MainActivity extends Activity {
         }catch(Exception e){return false;}
     }
     private void syncCalendar(){
+        if(google.enabled()){refreshGoogle(true);return;}
         if(!hasPerms()){chooseCalendar();return;}
         loadCalendars();Cal c=selectedCalendar();
         if(c==null){chooseCalendar();return;}
@@ -140,6 +147,7 @@ public class MainActivity extends Activity {
         LinearLayout form=card("Nuevo viaje");destinationCalendar=text("Calendario de destino: sin conectar",13,MUTED,false);add(form,destinationCalendar);add(form,button("Cambiar calendario de destino",BG,INK,this::chooseCalendar));origin=field("Origen",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);destination=field("Destino",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);passengers=field("Pasajeros",InputType.TYPE_CLASS_NUMBER);price=field("Tarifa USD (opcional)",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);driver=field("Conductor asignado (opcional)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_WORDS);notes=field("Cliente / observaciones (opcional)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);for(EditText e:new EditText[]{origin,destination,passengers,price,driver,notes})add(form,e);startLabel=text("",16,INK,true);endLabel=text("",16,INK,true);add(form,startLabel);add(form,button("Cambiar fecha y hora de salida",BG,INK,()->pick(true)));add(form,endLabel);add(form,button("Cambiar fecha y hora de fin",BG,INK,()->pick(false)));updateTimes();add(form,button("Revisar y guardar viaje",GOLD,BG,this::review));
         add(body,text("Viajes programados",19,INK,true));tripAgenda=vertical();add(body,tripAgenda);
         body=pages[4];add(body,text("Ajustes",24,INK,true));
+        LinearLayout direct=card("Google Calendar directo");add(direct,text("Consulta y guarda en Google sin depender de Xiaomi.",14,MUTED,false));add(direct,button("Conectar con Google",GOLD,BG,this::connectGoogle));add(direct,button("Usar calendario del celular",BG,INK,this::disconnectGoogle));
         LinearLayout connection=card("Calendario seleccionado");status=text("Selecciona el calendario donde guardarás las reservas.",14,INK,false);add(connection,status);
         add(connection,button("Seleccionar / cambiar calendario",GOLD,BG,this::chooseCalendar));
         add(connection,button("Sincronizar cuenta seleccionada",BG,INK,this::syncCalendar));add(connection,button("Ajustes de sincronización de Android",BG,INK,this::openSyncSettings));add(connection,button("Abrir Google Calendar",BG,INK,()->openUrl("https://calendar.google.com/calendar/")));
@@ -195,6 +203,7 @@ public class MainActivity extends Activity {
         calendarStatus();refreshAgenda();
     }
     private void chooseCalendar(){
+        if(google.enabled()){connectGoogle();return;}
         if(!hasPerms()){openSelectorAfterPermission=true;requestPermissions(new String[]{Manifest.permission.READ_CALENDAR,Manifest.permission.WRITE_CALENDAR},PERMS);return;}
         loadCalendars();showCalendarSelector();
     }
@@ -222,6 +231,8 @@ public class MainActivity extends Activity {
         toast("Calendario seleccionado: "+actual.label+(requested?" · solicitud enviada a Android":""));
     }
     private void calendarStatus(){
+        if(google!=null&&google.enabled()){String label=google.name()+"\nGoogle Calendar · conexión directa";if(homeCalendar!=null)homeCalendar.setText(label);if(agendaCalendar!=null)agendaCalendar.setText(label);if(destinationCalendar!=null)destinationCalendar.setText("Guardar en: "+label);if(status!=null)status.setText(label+"\n\n"+googleMessage);if(calendarScope!=null)calendarScope.setVisibility(View.GONE);return;}
+        if(calendarScope!=null)calendarScope.setVisibility(View.VISIBLE);
         Cal c=hasPerms()?selectedCalendar():null;
         String name=c==null?"Sin calendario seleccionado":c.label;
         String shortState=c==null?name:name+"\n"+calendarKind(c);
@@ -244,14 +255,14 @@ public class MainActivity extends Activity {
     private void eventRow(LinearLayout parent,Event e,boolean full){LinearLayout item=horizontal();item.setPadding(dp(12),dp(12),dp(12),dp(12));item.setMinimumHeight(dp(76));item.setBackground(bg(GREEN,14));String hour=e.allDay?"Día":DateTimeFormatter.ofPattern("HH:mm").format(Instant.ofEpochMilli(e.begin).atZone(zone));TextView time=text(hour,15,GOLD,true);LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-2,-2);tp.rightMargin=dp(10);item.addView(time,tp);LinearLayout info=vertical();info.addView(text(route(e),16,INK,true));LocalDate date=Instant.ofEpochMilli(e.begin).atZone(zone).toLocalDate();String dateText=date.equals(LocalDate.now(zone))?"":DateTimeFormatter.ofPattern("d MMM",new Locale("es","SV")).format(date)+" · ";TextView meta=text(dateText+(isTrip(e)?detail(e):(e.location==null||e.location.isEmpty()?"Evento del calendario":e.location)),13,MUTED,false);meta.setPadding(0,dp(4),0,0);info.addView(meta);if(full&&e.calendarName!=null&&!e.calendarName.isEmpty())add(info,text("Calendario: "+e.calendarName,12,MUTED,false));if(full&&!isTrip(e)&&e.description!=null&&!e.description.isEmpty())add(info,text(e.description,13,MUTED,false));weight(item,info);TextView arrow=text("›",26,MUTED,false);arrow.setPadding(dp(7),0,0,0);item.addView(arrow);item.setOnClickListener(v->openEvent(e));item.setContentDescription(route(e)+", "+hour+", "+(isTrip(e)?detail(e):"evento"));add(parent,item);}
     private void empty(LinearLayout parent,String msg,boolean connect){LinearLayout item=vertical();item.setBackground(bg(GREEN,14));item.setPadding(dp(14),dp(14),dp(14),dp(10));add(item,text(msg,14,MUTED,false));if(connect)add(item,button("Seleccionar calendario",GOLD,BG,this::chooseCalendar));add(parent,item);}
     private void refreshAgenda(){if(agenda==null||homeAgenda==null||tripAgenda==null||countToday==null)return;agenda.removeAllViews();homeAgenda.removeAllViews();tripAgenda.removeAllViews();countToday.setText("—");countPending.setText("—");incomeToday.setText("—");
-        if(!hasPerms()||(!allCalendars&&selectedCalendar()==null)){if(syncState!=null)syncState.setText("Calendario sin conectar");for(LinearLayout list:new LinearLayout[]{agenda,homeAgenda,tripAgenda})empty(list,"Selecciona un calendario para ver tus viajes.",true);return;}
-        try{long now=System.currentTimeMillis();LocalDate today=LocalDate.now(zone);long dayStart=today.atStartOfDay(zone).toInstant().toEpochMilli(),dayEnd=today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli();List<Event> all=events(dayStart,now+30L*86400000,!allCalendars);int count=0,pending=0,shown=0,tripCount=0,agendaCount=0;java.math.BigDecimal income=java.math.BigDecimal.ZERO;
+        if(!google.enabled()&&(!hasPerms()||(!allCalendars&&selectedCalendar()==null))){if(syncState!=null)syncState.setText("Calendario sin conectar");for(LinearLayout list:new LinearLayout[]{agenda,homeAgenda,tripAgenda})empty(list,"Selecciona un calendario para ver tus viajes.",true);return;}
+        try{long now=System.currentTimeMillis();LocalDate today=LocalDate.now(zone);long dayStart=today.atStartOfDay(zone).toInstant().toEpochMilli(),dayEnd=today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli();List<Event> all=google.enabled()?new ArrayList<>(googleEvents):events(dayStart,now+30L*86400000,!allCalendars);if(google.enabled()&&!googleReady){if(syncState!=null)syncState.setText(googleMessage);for(LinearLayout list:new LinearLayout[]{agenda,homeAgenda,tripAgenda})empty(list,googleMessage,false);return;}int count=0,pending=0,shown=0,tripCount=0,agendaCount=0;java.math.BigDecimal income=java.math.BigDecimal.ZERO;
             for(Event e:all){boolean trip=isTrip(e);if(trip&&e.begin>=dayStart&&e.begin<dayEnd){count++;if(e.end>now)pending++;String amount=fare(e);if(!amount.isEmpty())try{income=income.add(new java.math.BigDecimal(amount.replace(',','.')));}catch(NumberFormatException ignored){}}
                 if(e.end<=now)continue;eventRow(agenda,e,true);agendaCount++;if(trip){eventRow(tripAgenda,e,false);tripCount++;if(shown<3){eventRow(homeAgenda,e,false);shown++;}}}
-            if(syncState!=null)syncState.setText("Última lectura del celular: "+DateTimeFormatter.ofPattern("HH:mm:ss").format(LocalDateTime.now(zone))+(selectedCalendar()==null?"":"\n"+syncInfo(selectedCalendar())));countToday.setText(Integer.toString(count));countPending.setText(Integer.toString(pending));incomeToday.setText(money(income));if(agendaCount==0)empty(agenda,"No hay eventos próximos.",false);if(tripCount==0){empty(homeAgenda,"No hay viajes próximos. Agenda uno con Gemini.",false);empty(tripAgenda,"Aún no hay viajes programados.",false);}
+            if(syncState!=null&&google.enabled())syncState.setText(googleMessage);else if(syncState!=null)syncState.setText("Última lectura del celular: "+DateTimeFormatter.ofPattern("HH:mm:ss").format(LocalDateTime.now(zone))+(selectedCalendar()==null?"":"\n"+syncInfo(selectedCalendar())));countToday.setText(Integer.toString(count));countPending.setText(Integer.toString(pending));incomeToday.setText(money(income));if(agendaCount==0)empty(agenda,"No hay eventos próximos.",false);if(tripCount==0){empty(homeAgenda,"No hay viajes próximos. Agenda uno con Gemini.",false);empty(tripAgenda,"Aún no hay viajes programados.",false);}
         }catch(Exception e){if(syncState!=null)syncState.setText("No se pudo leer el calendario");for(LinearLayout list:new LinearLayout[]{agenda,homeAgenda,tripAgenda}){list.removeAllViews();empty(list,"No se pudo leer la agenda. Actualiza el calendario.",false);}}}
     private String val(EditText e){return e.getText().toString().trim();}
-    private void review(){if(!hasPerms()||selectedCalendar()==null){toast("Selecciona un calendario primero. Tu borrador se conserva.");chooseCalendar();return;}Cal target=selectedCalendar();String o=val(origin),d=val(destination),p=val(passengers),rate=val(price),n=val(notes);if(o.isEmpty()||d.isEmpty()){toast("Escribe origen y destino.");return;}try{if(Integer.parseInt(p)<1||Integer.parseInt(p)>100)throw new Exception();if(!rate.isEmpty()&&new java.math.BigDecimal(rate).signum()<0)throw new Exception();}catch(Exception e){toast("Revisa pasajeros y tarifa.");return;}if(!departureConfirmed){toast("Selecciona y confirma la fecha y hora de salida.");return;}if(!end.isAfter(start)||millis(start)<System.currentTimeMillis()){toast("La salida debe ser futura y el fin posterior.");return;}long a=millis(start),b=millis(end),cal=selected;String title=PREFIX+o+" → "+d;String desc="Origen: "+o+"\nDestino: "+d+"\nPasajeros: "+p+"\nTarifa: "+(rate.isEmpty()?"Pendiente":"$"+rate)+(val(driver).isEmpty()?"":"\nConductor: "+val(driver))+(n.isEmpty()?"":"\nNotas: "+n);StringBuilder warning=new StringBuilder();try{for(Event e:events(a,b,false))if(e.begin<b&&e.end>a)warning.append("\n• ").append(e.title==null?"Evento":e.title);}catch(Exception e){toast("No se pudo comprobar disponibilidad; no se ha guardado.");return;}new AlertDialog.Builder(this).setTitle(warning.length()>0?"Atención: hay eventos solapados":"Confirmar viaje").setMessage(title+"\n"+stamp(a)+" – "+stamp(b)+"\n"+desc+"\n\nCalendario: "+target.label+"\n"+syncInfo(target)+(warning.length()>0?"\n\nCoincidencias en calendarios visibles:"+warning:"\n\nSin coincidencias en calendarios visibles.")).setNegativeButton("Volver",null).setNeutralButton("Cambiar calendario",(dialog,which)->chooseCalendar()).setPositiveButton(!remote(target)?"Guardar sin sincronizar":warning.length()>0?"Guardar de todas formas":"Guardar",(dialog,which)->save(cal,a,b,title,o,desc)).show();}
+    private void review(){if(google.enabled()){reviewGoogle();return;}if(!hasPerms()||selectedCalendar()==null){toast("Selecciona un calendario primero. Tu borrador se conserva.");chooseCalendar();return;}Cal target=selectedCalendar();String o=val(origin),d=val(destination),p=val(passengers),rate=val(price),n=val(notes);if(o.isEmpty()||d.isEmpty()){toast("Escribe origen y destino.");return;}try{if(Integer.parseInt(p)<1||Integer.parseInt(p)>100)throw new Exception();if(!rate.isEmpty()&&new java.math.BigDecimal(rate).signum()<0)throw new Exception();}catch(Exception e){toast("Revisa pasajeros y tarifa.");return;}if(!departureConfirmed){toast("Selecciona y confirma la fecha y hora de salida.");return;}if(!end.isAfter(start)||millis(start)<System.currentTimeMillis()){toast("La salida debe ser futura y el fin posterior.");return;}long a=millis(start),b=millis(end),cal=selected;String title=PREFIX+o+" → "+d;String desc="Origen: "+o+"\nDestino: "+d+"\nPasajeros: "+p+"\nTarifa: "+(rate.isEmpty()?"Pendiente":"$"+rate)+(val(driver).isEmpty()?"":"\nConductor: "+val(driver))+(n.isEmpty()?"":"\nNotas: "+n);StringBuilder warning=new StringBuilder();try{for(Event e:events(a,b,false))if(e.begin<b&&e.end>a)warning.append("\n• ").append(e.title==null?"Evento":e.title);}catch(Exception e){toast("No se pudo comprobar disponibilidad; no se ha guardado.");return;}new AlertDialog.Builder(this).setTitle(warning.length()>0?"Atención: hay eventos solapados":"Confirmar viaje").setMessage(title+"\n"+stamp(a)+" – "+stamp(b)+"\n"+desc+"\n\nCalendario: "+target.label+"\n"+syncInfo(target)+(warning.length()>0?"\n\nCoincidencias en calendarios visibles:"+warning:"\n\nSin coincidencias en calendarios visibles.")).setNegativeButton("Volver",null).setNeutralButton("Cambiar calendario",(dialog,which)->chooseCalendar()).setPositiveButton(!remote(target)?"Guardar sin sincronizar":warning.length()>0?"Guardar de todas formas":"Guardar",(dialog,which)->save(cal,a,b,title,o,desc)).show();}
     private void save(long cal,long a,long b,String title,String location,String desc){
         Uri u;
         try{
@@ -268,13 +279,81 @@ public class MainActivity extends Activity {
         Event event=new Event();event.id=eventId;event.begin=a;event.end=b;
         new AlertDialog.Builder(this).setTitle(verified?"Reserva guardada":"Revisar reserva").setMessage(result).setNegativeButton("Cerrar",null).setPositiveButton("Ver evento en calendario",(d,w)->openEvent(event)).show();
     }
-    private void openEvent(Event e){try{Intent i=new Intent(Intent.ACTION_VIEW,ContentUris.withAppendedId(Events.CONTENT_URI,e.id));i.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME,e.begin);i.putExtra(CalendarContract.EXTRA_EVENT_END_TIME,e.end);startActivity(i);}catch(Exception ex){toast("No hay aplicación de calendario compatible.");}}
+    private void openEvent(Event e){if(e.googleLink!=null){if(e.googleLink.startsWith("https://www.google.com/calendar/")||e.googleLink.startsWith("https://calendar.google.com/"))openUrl(e.googleLink);else openUrl("https://calendar.google.com/calendar/");return;}try{Intent i=new Intent(Intent.ACTION_VIEW,ContentUris.withAppendedId(Events.CONTENT_URI,e.id));i.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME,e.begin);i.putExtra(CalendarContract.EXTRA_EVENT_END_TIME,e.end);startActivity(i);}catch(Exception ex){toast("No hay aplicación de calendario compatible.");}}
+
+    private void connectGoogle(){
+        if(googleBusy||googleSaving){toast("Hay una operación de calendario en curso.");return;}
+        googleBusy=true;final long gen=++googleGeneration;
+        google.run(true,google::calendars,new GoogleCalendar.Done<List<GoogleCalendar.Cal>>(){
+            public void fail(String m){if(gen!=googleGeneration)return;googleBusy=false;toast(m);if(google.enabled()){googleMessage=m;calendarStatus();refreshAgenda();}}
+            public void ok(List<GoogleCalendar.Cal> list){
+                if(gen!=googleGeneration)return;googleBusy=false;
+                String primary="";ArrayList<GoogleCalendar.Cal> editable=new ArrayList<>();
+                for(GoogleCalendar.Cal c:list){if(c.primary)primary=c.id;if(c.writable())editable.add(c);}
+                if(editable.isEmpty()||primary.isEmpty()){toast("Google no devolvió calendarios editables o la cuenta principal.");return;}
+                final String account=primary;
+                String[] labels=new String[editable.size()];int selectedIndex=-1;
+                for(int i=0;i<labels.length;i++){GoogleCalendar.Cal c=editable.get(i);labels[i]=c.label();if(c.id.equals(google.selected())&&account.equals(google.account()))selectedIndex=i;}
+                final int[] picked={selectedIndex};
+                AlertDialog d=new AlertDialog.Builder(MainActivity.this).setTitle("Google Calendar · selecciona el destino").setSingleChoiceItems(labels,selectedIndex,(x,w)->{picked[0]=w;((AlertDialog)x).getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);}).setNegativeButton("Cancelar",(x,w)->{if(google.enabled()){googleMessage="Pulsa Conectar con Google para confirmar la cuenta.";googleReady=false;googleEvents.clear();calendarStatus();refreshAgenda();}}).setPositiveButton("Usar calendario",(x,w)->{
+                    if(picked[0]<0)return;google.select(editable.get(picked[0]),account);googleReady=false;googleEvents.clear();googleMessage="Consultando Google Calendar…";calendarStatus();refreshAgenda();refreshGoogle(true);calendarHandler.removeCallbacks(googleTick);if(googleForeground)calendarHandler.postDelayed(googleTick,10000);
+                }).create();d.show();d.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(selectedIndex>=0);
+            }
+        });
+    }
+    private void disconnectGoogle(){
+        if(googleSaving){toast("Termina de guardar la reserva primero.");return;}
+        new AlertDialog.Builder(this).setTitle("Usar calendario del celular").setMessage("Se dejará de consultar Google directamente. No se borrará ni copiará ningún evento. Puedes revocar el acceso desde tu cuenta de Google.").setNegativeButton("Cancelar",null).setPositiveButton("Cambiar",(d,w)->{googleGeneration++;googleBusy=false;google.disconnect();googleEvents.clear();googleReady=false;calendarHandler.removeCallbacks(googleTick);loadCalendars();observeCalendar();calendarStatus();refreshAgenda();chooseCalendar();}).show();
+    }
+    private Event googleEvent(JSONObject j,String calendarName)throws Exception{
+        Event e=new Event();e.title=j.optString("summary","Sin título");e.location=j.optString("location");e.description=j.optString("description");e.calendarName=calendarName;e.googleLink=j.optString("htmlLink","https://calendar.google.com/calendar/");
+        JSONObject a=j.getJSONObject("start"),b=j.getJSONObject("end");e.allDay=a.has("date");e.begin=GoogleCalendar.millis(a,zone);e.end=GoogleCalendar.millis(b,zone);return e;
+    }
+    private void refreshGoogle(boolean manual){
+        if(!google.enabled()||googleBusy||googleSaving||google.selected().isEmpty())return;
+        googleBusy=true;final long gen=googleGeneration;final String id=google.selected(),account=google.account(),name=google.name();
+        if(!googleReady){googleMessage="Consultando Google Calendar…";calendarStatus();refreshAgenda();}
+        long from=LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli(),to=LocalDate.now(zone).plusDays(31).atStartOfDay(zone).toInstant().toEpochMilli();
+        google.run(false,access->{
+            List<GoogleCalendar.Cal> list=google.calendars(access);boolean identity=false,allowed=false;for(GoogleCalendar.Cal c:list){if(c.primary&&c.id.equals(account))identity=true;if(c.id.equals(id)&&c.writable())allowed=true;}if(!identity||!allowed)throw new SecurityException("Google account changed");
+            ArrayList<Event> out=new ArrayList<>();for(JSONObject j:google.events(access,id,from,to)){try{out.add(googleEvent(j,name));}catch(Exception ignored){}}return out;
+        },new GoogleCalendar.Done<ArrayList<Event>>(){
+            public void ok(ArrayList<Event> out){if(gen!=googleGeneration)return;googleBusy=false;googleEvents.clear();googleEvents.addAll(out);googleReady=true;googleReadAt=System.currentTimeMillis();googleMessage="Google Calendar · última consulta: "+DateTimeFormatter.ofPattern("HH:mm:ss").format(LocalDateTime.now(zone));calendarStatus();refreshAgenda();if(manual)toast("Agenda consultada directamente en Google.");}
+            public void fail(String m){if(gen!=googleGeneration)return;googleBusy=false;googleMessage=m+(googleReady?"\nMostrando última consulta; puede estar desactualizada.":"");calendarStatus();refreshAgenda();if(manual)toast(m);}
+        });
+    }
+    private void reviewGoogle(){
+        if(googleSaving||googleBusy){toast("Espera a que termine la consulta actual.");return;}
+        String o=val(origin),d=val(destination),p=val(passengers),rate=val(price),n=val(notes);
+        if(o.isEmpty()||d.isEmpty()){toast("Escribe origen y destino.");return;}
+        try{if(Integer.parseInt(p)<1||Integer.parseInt(p)>100||(!rate.isEmpty()&&new java.math.BigDecimal(rate).signum()<0))throw new Exception();}catch(Exception e){toast("Revisa pasajeros y tarifa.");return;}
+        if(!departureConfirmed||!end.isAfter(start)||millis(start)<System.currentTimeMillis()){toast("Confirma una fecha y hora futura y un fin posterior.");return;}
+        final long a=millis(start),b=millis(end),gen=googleGeneration;final String id=google.selected(),account=google.account(),title=PREFIX+o+" → "+d,desc="Origen: "+o+"\nDestino: "+d+"\nPasajeros: "+p+"\nTarifa: "+(rate.isEmpty()?"Pendiente":"$"+rate)+(val(driver).isEmpty()?"":"\nConductor: "+val(driver))+(n.isEmpty()?"":"\nNotas: "+n);
+        googleSaving=true;
+        google.run(false,access->{boolean identity=false,allowed=false;for(GoogleCalendar.Cal c:google.calendars(access)){if(c.primary&&c.id.equals(account))identity=true;if(c.id.equals(id)&&c.writable())allowed=true;}if(!identity||!allowed)throw new SecurityException();return google.events(access,id,a,b);},new GoogleCalendar.Done<List<JSONObject>>(){
+            public void fail(String m){googleSaving=false;toast("No se comprobó disponibilidad. "+m);}
+            public void ok(List<JSONObject> list){googleSaving=false;if(gen!=googleGeneration)return;StringBuilder warning=new StringBuilder();for(JSONObject j:list)warning.append("\n• ").append(j.optString("summary","Evento"));new AlertDialog.Builder(MainActivity.this).setTitle(warning.length()>0?"Hay eventos coincidentes":"Confirmar reserva en Google").setMessage(title+"\n"+stamp(a)+" – "+stamp(b)+"\n"+desc+"\n\n"+google.name()+(warning.length()>0?"\nCoincidencias:"+warning:"\nSin coincidencias en el calendario seleccionado.")).setNegativeButton("Volver",null).setPositiveButton(warning.length()>0?"Guardar de todas formas":"Guardar en Google",(x,w)->saveGoogle(gen,id,a,b,title,o,desc)).show();}
+        });
+    }
+    private void saveGoogle(long gen,String id,long a,long b,String title,String location,String desc){
+        if(gen!=googleGeneration||googleSaving||!google.enabled()||!id.equals(google.selected()))return;
+        googleSaving=true;
+        // Keep the same event ID across retries of an ambiguous network response.
+        String fingerprint=UUID.nameUUIDFromBytes((google.account()+"\n"+id+"\n"+a+"\n"+b+"\n"+title+"\n"+location+"\n"+desc).getBytes(StandardCharsets.UTF_8)).toString();
+        String key="pending_google_"+fingerprint,eventId=prefs.getString(key,"");
+        if(eventId.isEmpty()){eventId=UUID.randomUUID().toString().replace("-","");prefs.edit().putString(key,eventId).apply();}
+        final String stableId=eventId;
+        google.run(false,access->google.create(access,id,stableId,a,b,title,location,desc),new GoogleCalendar.Done<JSONObject>(){
+            public void fail(String m){googleSaving=false;toast("Google no confirmó el guardado. Reintenta la misma reserva sin cambiar datos para evitar duplicados. "+m);}
+            public void ok(JSONObject j){googleSaving=false;prefs.edit().remove(key).apply();if(gen!=googleGeneration)return;origin.setText("");destination.setText("");passengers.setText("");price.setText("");driver.setText("");notes.setText("");prompt.setText("");showPage(0);refreshGoogle(false);new AlertDialog.Builder(MainActivity.this).setTitle("Reserva guardada en Google Calendar").setMessage(title+"\n"+stamp(a)+"\nGoogle confirmó la creación del evento.").setNegativeButton("Cerrar",null).setPositiveButton("Abrir en Google",(x,w)->{try{openEvent(googleEvent(j,google.name()));}catch(Exception e){openUrl("https://calendar.google.com/calendar/");}}).show();}
+        });
+    }
     private void openAssistant(){try{startActivity(new Intent(Intent.ACTION_ASSIST));}catch(Exception e){openUrl("https://gemini.google.com/app");}}
     private void openUrl(String url){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){toast("No hay aplicación para abrir el enlace.");}}
     private void copy(String s){((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Comando Gemini",s));toast("Comando copiado. Pégalo en Gemini.");}
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     private void voice(){Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,"es-SV");try{startActivityForResult(i,VOICE);}catch(Exception e){toast("No hay servicio de dictado disponible.");}}
-    @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(req==VOICE&&result==RESULT_OK&&data!=null){ArrayList<String> words=data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);if(words!=null&&!words.isEmpty()){prompt.setText(words.get(0));localDraft(words.get(0));}else toast("No se recibió texto del dictado.");}}
+    @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(req==GoogleCalendar.AUTH){google.result(result,data);return;}if(req==VOICE&&result==RESULT_OK&&data!=null){ArrayList<String> words=data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);if(words!=null&&!words.isEmpty()){prompt.setText(words.get(0));localDraft(words.get(0));}else toast("No se recibió texto del dictado.");}}
     private void localDraft(String message){
         if(message.isEmpty()){toast("Escribe o dicta un viaje primero.");return;}
         TripParser.Draft d=TripParser.parse(message,LocalDate.now(zone));origin.setText(d.origin);destination.setText(d.destination);passengers.setText(d.passengers);price.setText(d.price);driver.setText(d.driver);notes.setText("Dictado: "+message);
