@@ -36,6 +36,7 @@ final class GoogleCalendar {
     String name(){return prefs.getString("label","Google Calendar");}
     String account(){return prefs.getString("account","");}
     void select(Cal c,String primary){prefs.edit().putBoolean("enabled",true).putString("calendar",c.id).putString("label",c.label()).putString("account",primary).apply();}
+    void resetToken(){token="";tokenAt=0;}
     void disconnect(){token="";tokenAt=0;pending=null;prefs.edit().remove("enabled").remove("calendar").remove("label").remove("account").apply();}
     private void deliver(AuthorizationResult r,boolean interactive,Done<String> done){
         if(r.hasResolution()){
@@ -65,7 +66,7 @@ final class GoogleCalendar {
     <T> void run(boolean interactive,Work<T> work,Done<T> done){
         authorize(interactive,new Done<String>(){public void fail(String m){done.fail(m);}public void ok(String access){
             new Thread(()->{try{T value=work.run(access);activity.runOnUiThread(()->{if(!activity.isDestroyed())done.ok(value);});}
-            catch(Exception e){activity.runOnUiThread(()->{if(activity.isDestroyed())return;if(e instanceof HttpError&&((HttpError)e).code==401){token="";tokenAt=0;}done.fail(e instanceof HttpError?e.getMessage():"No se pudo consultar Google Calendar. Comprueba la conexión y vuelve a intentar.");});}},"GoogleCalendar-API").start();
+            catch(Exception e){activity.runOnUiThread(()->{if(activity.isDestroyed())return;if(e instanceof HttpError&&((HttpError)e).code==401){token="";tokenAt=0;}done.fail(e instanceof SecurityException?"La cuenta o el calendario autorizado no coincide. Vuelve a conectar con Google.":e instanceof HttpError?e.getMessage():"No se pudo consultar Google Calendar. Comprueba la conexión y vuelve a intentar.");});}},"GoogleCalendar-API").start();
         }});
     }
     private static String enc(String s){return UriEncoder.encode(s);}

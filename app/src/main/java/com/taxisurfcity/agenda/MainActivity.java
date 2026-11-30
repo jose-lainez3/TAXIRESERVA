@@ -287,22 +287,22 @@ public class MainActivity extends Activity {
         google.run(true,google::calendars,new GoogleCalendar.Done<List<GoogleCalendar.Cal>>(){
             public void fail(String m){if(gen!=googleGeneration)return;googleBusy=false;toast(m);if(google.enabled()){googleMessage=m;calendarStatus();refreshAgenda();}}
             public void ok(List<GoogleCalendar.Cal> list){
-                if(gen!=googleGeneration)return;googleBusy=false;
+                if(gen!=googleGeneration)return;
                 String primary="";ArrayList<GoogleCalendar.Cal> editable=new ArrayList<>();
                 for(GoogleCalendar.Cal c:list){if(c.primary)primary=c.id;if(c.writable())editable.add(c);}
-                if(editable.isEmpty()||primary.isEmpty()){toast("Google no devolvió calendarios editables o la cuenta principal.");return;}
+                if(editable.isEmpty()||primary.isEmpty()){googleBusy=false;toast("Google no devolvió calendarios editables o la cuenta principal.");return;}
                 final String account=primary;
                 String[] labels=new String[editable.size()];int selectedIndex=-1;
                 for(int i=0;i<labels.length;i++){GoogleCalendar.Cal c=editable.get(i);labels[i]=c.label();if(c.id.equals(google.selected())&&account.equals(google.account()))selectedIndex=i;}
                 final int[] picked={selectedIndex};
-                AlertDialog d=new AlertDialog.Builder(MainActivity.this).setTitle("Google Calendar · selecciona el destino").setSingleChoiceItems(labels,selectedIndex,(x,w)->{picked[0]=w;((AlertDialog)x).getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);}).setNegativeButton("Cancelar",(x,w)->{if(google.enabled()){googleMessage="Pulsa Conectar con Google para confirmar la cuenta.";googleReady=false;googleEvents.clear();calendarStatus();refreshAgenda();}}).setPositiveButton("Usar calendario",(x,w)->{
-                    if(picked[0]<0)return;google.select(editable.get(picked[0]),account);googleReady=false;googleEvents.clear();googleMessage="Consultando Google Calendar…";calendarStatus();refreshAgenda();refreshGoogle(true);calendarHandler.removeCallbacks(googleTick);if(googleForeground)calendarHandler.postDelayed(googleTick,10000);
-                }).create();d.show();d.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(selectedIndex>=0);
+                AlertDialog d=new AlertDialog.Builder(MainActivity.this).setTitle("Google Calendar · selecciona el destino").setSingleChoiceItems(labels,selectedIndex,(x,w)->{picked[0]=w;((AlertDialog)x).getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);}).setNegativeButton("Cancelar",(x,w)->{googleBusy=false;google.resetToken();if(google.enabled()){googleMessage="Pulsa Conectar con Google para confirmar la cuenta.";googleReady=false;googleEvents.clear();calendarStatus();refreshAgenda();}}).setPositiveButton("Usar calendario",(x,w)->{
+                    googleBusy=false;if(picked[0]<0)return;google.select(editable.get(picked[0]),account);googleReady=false;googleEvents.clear();googleMessage="Consultando Google Calendar…";calendarStatus();refreshAgenda();refreshGoogle(true);calendarHandler.removeCallbacks(googleTick);if(googleForeground)calendarHandler.postDelayed(googleTick,10000);
+                }).create();d.setCancelable(false);d.show();d.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(selectedIndex>=0);
             }
         });
     }
     private void disconnectGoogle(){
-        if(googleSaving){toast("Termina de guardar la reserva primero.");return;}
+        if(googleSaving||googleBusy){toast("Termina la operación de calendario primero.");return;}
         new AlertDialog.Builder(this).setTitle("Usar calendario del celular").setMessage("Se dejará de consultar Google directamente. No se borrará ni copiará ningún evento. Puedes revocar el acceso desde tu cuenta de Google.").setNegativeButton("Cancelar",null).setPositiveButton("Cambiar",(d,w)->{googleGeneration++;googleBusy=false;google.disconnect();googleEvents.clear();googleReady=false;calendarHandler.removeCallbacks(googleTick);loadCalendars();observeCalendar();calendarStatus();refreshAgenda();chooseCalendar();}).show();
     }
     private Event googleEvent(JSONObject j,String calendarName)throws Exception{
@@ -337,13 +337,13 @@ public class MainActivity extends Activity {
     }
     private void saveGoogle(long gen,String id,long a,long b,String title,String location,String desc){
         if(gen!=googleGeneration||googleSaving||!google.enabled()||!id.equals(google.selected()))return;
-        googleSaving=true;
+        final String account=google.account();googleSaving=true;
         // Keep the same event ID across retries of an ambiguous network response.
         String fingerprint=UUID.nameUUIDFromBytes((google.account()+"\n"+id+"\n"+a+"\n"+b+"\n"+title+"\n"+location+"\n"+desc).getBytes(StandardCharsets.UTF_8)).toString();
         String key="pending_google_"+fingerprint,eventId=prefs.getString(key,"");
         if(eventId.isEmpty()){eventId=UUID.randomUUID().toString().replace("-","");prefs.edit().putString(key,eventId).apply();}
         final String stableId=eventId;
-        google.run(false,access->google.create(access,id,stableId,a,b,title,location,desc),new GoogleCalendar.Done<JSONObject>(){
+        google.run(false,access->{boolean identity=false,allowed=false;for(GoogleCalendar.Cal c:google.calendars(access)){if(c.primary&&c.id.equals(account))identity=true;if(c.id.equals(id)&&c.writable())allowed=true;}if(!identity||!allowed)throw new SecurityException("Google account changed");return google.create(access,id,stableId,a,b,title,location,desc);},new GoogleCalendar.Done<JSONObject>(){
             public void fail(String m){googleSaving=false;toast("Google no confirmó el guardado. Reintenta la misma reserva sin cambiar datos para evitar duplicados. "+m);}
             public void ok(JSONObject j){googleSaving=false;prefs.edit().remove(key).apply();if(gen!=googleGeneration)return;origin.setText("");destination.setText("");passengers.setText("");price.setText("");driver.setText("");notes.setText("");prompt.setText("");showPage(0);refreshGoogle(false);new AlertDialog.Builder(MainActivity.this).setTitle("Reserva guardada en Google Calendar").setMessage(title+"\n"+stamp(a)+"\nGoogle confirmó la creación del evento.").setNegativeButton("Cerrar",null).setPositiveButton("Abrir en Google",(x,w)->{try{openEvent(googleEvent(j,google.name()));}catch(Exception e){openUrl("https://calendar.google.com/calendar/");}}).show();}
         });
