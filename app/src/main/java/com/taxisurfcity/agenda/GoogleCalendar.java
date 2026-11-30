@@ -96,9 +96,14 @@ final class GoogleCalendar {
         JSONObject payload=new JSONObject().put("id",eventId).put("summary",title).put("location",location).put("description",description)
             .put("start",new JSONObject().put("dateTime",Instant.ofEpochMilli(from).toString()).put("timeZone","America/El_Salvador"))
             .put("end",new JSONObject().put("dateTime",Instant.ofEpochMilli(to).toString()).put("timeZone","America/El_Salvador"))
-            .put("reminders",new JSONObject().put("useDefault",false).put("overrides",new JSONArray().put(new JSONObject().put("method","popup").put("minutes",30))));
+            .put("reminders",new JSONObject().put("useDefault",false).put("overrides",new JSONArray().put(new JSONObject().put("method","popup").put("minutes",1440)).put(new JSONObject().put("method","popup").put("minutes",120)).put(new JSONObject().put("method","popup").put("minutes",30))));
         String path="calendars/"+enc(id)+"/events";
         try{return request(access,"POST",path,payload);}catch(HttpError e){if(e.code!=409)throw e;JSONObject existing=request(access,"GET",path+"/"+enc(eventId),null);if(!title.equals(existing.optString("summary"))||!description.equals(existing.optString("description"))||!location.equals(existing.optString("location"))||Instant.parse(existing.getJSONObject("start").getString("dateTime")).toEpochMilli()!=from||Instant.parse(existing.getJSONObject("end").getString("dateTime")).toEpochMilli()!=to)throw e;return existing;}
+    }
+    static String reminderMessage(JSONObject event){
+        JSONObject r=event.optJSONObject("reminders");JSONArray overrides=r==null?null:r.optJSONArray("overrides");
+        Set<Integer> found=new HashSet<>();if(overrides!=null)for(int i=0;i<overrides.length();i++){JSONObject x=overrides.optJSONObject(i);if(x!=null&&"popup".equals(x.optString("method")))found.add(x.optInt("minutes",-1));}
+        return found.containsAll(Arrays.asList(1440,120,30))?"Recordatorios configurados para un día, dos horas y treinta minutos antes del viaje.":"Revisa los recordatorios en Google Calendar; no se confirmaron los tres avisos.";
     }
     static long millis(JSONObject j,ZoneId zone)throws Exception{
         if(j.has("dateTime"))return OffsetDateTime.parse(j.getString("dateTime")).toInstant().toEpochMilli();

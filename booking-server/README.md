@@ -15,3 +15,6 @@ El Worker valida el token temporal de Google, obtiene la identidad de la cuenta 
 - Si el modo anterior de cuenta fija llegó a registrar reservas, sus bloqueos no se migran automáticamente a los espacios individuales. Antes de cambiar una instalación activa, concilia esos registros y confirma que los eventos están en Google Calendar.
 - CI prueba reglas de entrada, separación de cuentas, idempotencia, sintaxis y consulta SQL. Falta validar contra un Worker real con dos cuentas.
 - La integración nativa de Gemini/OK Google no está habilitada; el acceso directo Android inicia el dictado con confirmación.
+
+## Avisos y conflictos
+Las nuevas reservas crean recordatorios popup a 1440, 120 y 30 minutos. La entrega depende de la configuración de notificaciones y sincronización de Google Calendar o del proveedor Android. No se modifican los eventos anteriores. Los conflictos informan el título y horario de los eventos consultados; las nuevas reservas centrales también guardan su título en el Durable Object de su propia cuenta para informar de bloqueos simultáneos. Los registros antiguos sin título pueden mostrar un aviso genérico cuando no se encuentra el evento en Google.

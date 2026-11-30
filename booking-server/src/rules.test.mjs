@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {validBooking,fingerprint,resolveAccount,accountNamespace} from "./rules.mjs";
+import {validBooking,fingerprint,resolveAccount,accountNamespace,overlapMessage,calendarConflictMessage,bookingReminders} from "./rules.mjs";
 const now=1800000000000;
 const b={id:"a".repeat(32),calendar:"calendar@example.com",start:now+3600000,end:now+7200000,title:"Viaje | A → B",location:"A",description:"2 personas"};
 test("validation and idempotency payload",async()=>{
@@ -23,4 +23,18 @@ test("independent accounts and ownership boundaries",async()=>{
   assert.equal(resolveAccount([],"a-secondary"),null);
   assert.notEqual(await accountNamespace("a@example.com"),await accountNamespace("b@example.com"));
   assert.equal(await accountNamespace(resolveAccount(a,"a-secondary")),await accountNamespace(resolveAccount(a,"a@example.com")));
+});
+
+test("conflict names, time and reminder offsets",()=>{
+  const start=Date.parse("2026-12-01T08:00:00-06:00"),end=start+3600000;
+  const info=overlapMessage(start,end,"Viaje | El Tunco → Aeropuerto","confirmed");
+  assert.match(info,/El Tunco a Aeropuerto/);
+  assert.match(info,/solape/);
+  assert.match(overlapMessage(start,end,null,"pending"),/pendiente/);
+  assert.equal(calendarConflictMessage([{status:"cancelled"}]),"");
+  const external=calendarConflictMessage([{summary:"Viaje | Puerto → San Salvador",start:{dateTime:new Date(start).toISOString()},end:{dateTime:new Date(end).toISOString()}}]);
+  assert.match(external,/Puerto a San Salvador/);
+  assert.match(external,/no se creó/);
+  assert.match(calendarConflictMessage([{start:{date:"2026-12-01"},end:{date:"2026-12-02"}}]),/día completo/);
+  assert.deepEqual(bookingReminders(),{useDefault:false,overrides:[{method:"popup",minutes:1440},{method:"popup",minutes:120},{method:"popup",minutes:30}]});
 });

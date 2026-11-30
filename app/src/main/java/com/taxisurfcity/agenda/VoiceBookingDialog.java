@@ -195,7 +195,7 @@ final class VoiceBookingDialog {
         if(flow.step==VoiceBookingFlow.Step.FINISHED){ask("Reserva cancelada. No se guardó nada.",false);mic.setEnabled(false);send.setEnabled(false);return;}
         ask(flow.prompt(),true);
     }
-    void conflict(String detail){if(!active())return;flow.conflict();mic.setEnabled(true);send.setEnabled(true);ask("Horario no disponible. "+detail+". "+flow.prompt(),true);}
+    void conflict(String detail){if(!active())return;flow.conflict();mic.setEnabled(true);send.setEnabled(true);ask("No puedo agendar ese horario. "+detail.trim().replace("\n• "," ").replace("• ","")+" Elige otro horario. "+flow.prompt(),true);}
     void retry(String msg){if(!active())return;flow.retryConfirmation();mic.setEnabled(true);send.setEnabled(true);ask(msg+" "+flow.prompt(),true);}
     void finish(String msg){if(!active())return;flow.step=VoiceBookingFlow.Step.FINISHED;mic.setEnabled(false);send.setEnabled(false);ask(msg,false);}
     private void shutdown(){if(closed)return;closed=true;stopNative();handler.removeCallbacksAndMessages(null);if(tts!=null){tts.stop();tts.shutdown();tts=null;}}

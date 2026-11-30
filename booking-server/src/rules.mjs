@@ -9,9 +9,28 @@ export async function fingerprint(b){
   const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(raw));
   return Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,"0")).join("");
 }
-export function overlapMessage(a,b){
-  const format=new Intl.DateTimeFormat("es-SV",{dateStyle:"short",timeStyle:"short",timeZone:"America/El_Salvador"});
-  return "Ya hay una reserva protegida de "+format.format(a)+" a "+format.format(b)+".";
+const dateTime=new Intl.DateTimeFormat("es-SV",{dateStyle:"long",timeStyle:"short",timeZone:"America/El_Salvador"});
+function spokenTitle(value){
+  return typeof value==="string"?value.replace(/[\u0000-\u001f\u007f]/g," ").replace(/^Viaje\s*\|\s*/i,"Viaje de ").replace(/\s*→\s*/g," a ").trim().slice(0,500):"";
+}
+export function overlapMessage(a,b,title,state){
+  const name=spokenTitle(title)||"Reserva sin título disponible";
+  const status=state==="pending"?"Está pendiente de confirmación y conserva el bloqueo.":"El intervalo está ocupado.";
+  return name+", desde "+dateTime.format(a)+" hasta "+dateTime.format(b)+". "+status+" No se puede reservar un horario que se solape.";
+}
+function eventTime(t){
+  if(t?.dateTime){const ms=Date.parse(t.dateTime);return Number.isFinite(ms)?dateTime.format(ms):"hora no disponible";}
+  if(t?.date)return t.date+" (día completo)";
+  return "hora no disponible";
+}
+export function calendarConflictMessage(events){
+  const active=events.filter(e=>e.status!=="cancelled");
+  if(!active.length)return "";
+  const summaries=active.slice(0,3).map(e=>(spokenTitle(e.summary)||"Evento sin título")+", desde "+eventTime(e.start)+" hasta "+eventTime(e.end));
+  return "Ya tienes "+summaries.join("; ")+(active.length>3?"; y otros "+(active.length-3)+" eventos":"")+". Estos eventos ocupan parte o todo el horario solicitado; no se creó la nueva reserva.";
+}
+export function bookingReminders(){
+  return {useDefault:false,overrides:[1440,120,30].map(minutes=>({method:"popup",minutes}))};
 }
 
 // Derive identity only from Google's authenticated calendar list, never client input.
