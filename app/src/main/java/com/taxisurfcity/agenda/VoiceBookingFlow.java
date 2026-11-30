@@ -29,12 +29,17 @@ final class VoiceBookingFlow {
     }}
     private Step next(LocalDateTime now){
         if(origin.isEmpty())return Step.ORIGIN;if(destination.isEmpty())return Step.DESTINATION;
-        if(date==null||date.isBefore(now.toLocalDate())){date=null;time=null;return Step.DATE;}
+        if(date==null)return Step.DATE;if(date.isBefore(now.toLocalDate())){date=null;return Step.DATE;}
         if(time==null)return Step.TIME;
         if(!LocalDateTime.of(date,time).isAfter(now)){date=null;time=null;return Step.DATE;}
         if(passengers.isEmpty())return Step.PASSENGERS;return Step.CONFIRM;
     }
-    private static boolean safePlace(String s){return !s.isEmpty()&&s.length()<=200&&!norm(s).matches("si|no|confirmar|cancelar|no se|no lo se");}
+    private static boolean safePlace(String s){return !s.isEmpty()&&s.length()<=200&&!norm(s).matches("si|no|confirmar|cancelar|no se|no lo se|viaje|reserva|agenda|quiero reservar")&&!norm(s).matches(".*\\b(?:pasajeros?|personas?|dolares?|tarifa|precio|hoy|manana|a las|a la)\\b.*");}
+    private void merge(TripParser.Draft d){
+        if(!d.origin.isEmpty())origin=d.origin;if(!d.destination.isEmpty())destination=d.destination;
+        if(!d.passengers.isEmpty())passengers=d.passengers;if(!d.price.isEmpty())price=d.price;
+        if(!d.driver.isEmpty())driver=d.driver;if(d.date!=null)date=d.date;if(d.time!=null)time=d.time;
+    }
     boolean accept(String answer,LocalDateTime now){
         String raw=answer.trim(),n=norm(raw);
         if(raw.isEmpty()||step==Step.SAVING||step==Step.FINISHED)return false;
@@ -48,38 +53,31 @@ final class VoiceBookingFlow {
             return false;
         }
         TripParser.Draft d=TripParser.parse(raw,now.toLocalDate());
+        boolean hasFacts=!d.origin.isEmpty()||!d.destination.isEmpty()||!d.passengers.isEmpty()||!d.price.isEmpty()||!d.driver.isEmpty()||d.date!=null||d.time!=null;
+        merge(d);
         switch(step){
             case REQUEST:
-                origin=d.origin;destination=d.destination;passengers=d.passengers;price=d.price;driver=d.driver;date=d.date;time=d.time;break;
+                if(!hasFacts&&safePlace(raw))origin=raw;
+                break;
             case ORIGIN:case DESTINATION:
-                if(!d.origin.isEmpty()&&!d.destination.isEmpty()){origin=d.origin;destination=d.destination;}
-                else {
-                    String place=raw.replaceFirst("(?iu)^(?:desde|del|de|hacia|hasta|al|a)\\s+","").replaceFirst("(?iu)\\s+(?:son|somos|para|con)\\s+.*$","").trim();
-                    if(safePlace(place)&&!norm(place).matches(".*\\b(hacia|hasta|pasajeros|personas)\\b.*")){
-                        if(step==Step.ORIGIN)origin=place;else destination=place;
-                    }
+                // Only treat a bare reply as the requested place if no other facts were extracted.
+                if(!hasFacts){
+                    String place=raw.replaceFirst("(?iu)^(?:desde|del|de|hacia|hasta|al|a)\\s+","").trim();
+                    if(safePlace(place)){if(step==Step.ORIGIN)origin=place;else destination=place;}
                 }
                 break;
-            case DATE:
-                date=d.date;
-                if(date==null){
-                    java.util.regex.Matcher m=java.util.regex.Pattern.compile("^(?:el )?(\\d{1,2}) de (enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)(?: de (\\d{4}))?$").matcher(n);
-                    if(m.matches())try{String[] months={"enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"};int month=java.util.Arrays.asList(months).indexOf(m.group(2))+1;date=LocalDate.of(m.group(3)==null?now.getYear():Integer.parseInt(m.group(3)),month,Integer.parseInt(m.group(1)));if(m.group(3)==null&&date.isBefore(now.toLocalDate()))date=date.plusYears(1);}catch(DateTimeException ignored){}
-                }
-                if(d.time!=null)time=d.time;break;
             case TIME:
-                time=d.time;
-                if(time==null)time=TripParser.parse("a las "+raw,now.toLocalDate()).time;
-                if(time==null&&n.matches("(?:[01]?\\d|2[0-3]):[0-5]\\d"))try{String[] hm=n.split(":");time=LocalTime.of(Integer.parseInt(hm[0]),Integer.parseInt(hm[1]));}catch(Exception ignored){}
+                if(d.time==null){
+                    LocalTime parsed=TripParser.parse("a las "+raw,now.toLocalDate()).time;
+                    if(parsed==null&&n.matches("(?:[01]?\\d|2[0-3]):[0-5]\\d"))try{String[] hm=n.split(":");parsed=LocalTime.of(Integer.parseInt(hm[0]),Integer.parseInt(hm[1]));}catch(Exception ignored){}
+                    if(parsed!=null)time=parsed;
+                }
                 break;
             case PASSENGERS:
-                passengers=d.passengers;
-                if(passengers.isEmpty())passengers=TripParser.parse(raw+" pasajeros",now.toLocalDate()).passengers;
+                if(d.passengers.isEmpty()&&!hasFacts) {String count=TripParser.parse(raw+" pasajeros",now.toLocalDate()).passengers;if(!count.isEmpty())passengers=count;}
                 break;
             default:break;
         }
-        // Merge facts from follow-up turns, rather than discarding them when a different field was requested.
-        if(step!=Step.REQUEST){if(!d.origin.isEmpty()&&!d.destination.isEmpty()){origin=d.origin;destination=d.destination;}if(!d.passengers.isEmpty())passengers=d.passengers;if(!d.price.isEmpty())price=d.price;if(!d.driver.isEmpty())driver=d.driver;if(d.date!=null)date=d.date;if(d.time!=null)time=d.time;}
         step=next(now);return false;
     }
     void conflict(){date=null;time=null;step=Step.DATE;}

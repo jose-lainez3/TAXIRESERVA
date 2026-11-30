@@ -27,6 +27,15 @@ public class VoiceBookingFlowTest {
         check(partial.step==VoiceBookingFlow.Step.CONFIRM);
         check(partial.origin.equals("El Tunco"));check(partial.destination.equals("el aeropuerto"));check(partial.passengers.equals("2"));
         partial.accept("no",now);check(partial.step==VoiceBookingFlow.Step.REQUEST);
+        VoiceBookingFlow single=new VoiceBookingFlow();
+        single.accept("Agenda un viaje mañana a las ocho de la mañana desde El Tunco al aeropuerto para dos personas por 35 dólares",now);
+        check(single.step==VoiceBookingFlow.Step.CONFIRM);check(single.origin.equals("El Tunco"));check(single.price.equals("35"));
+        VoiceBookingFlow multi=new VoiceBookingFlow();multi.accept("El Tunco",now);check(multi.step==VoiceBookingFlow.Step.DESTINATION);
+        multi.accept("al aeropuerto mañana a las 8 am para dos personas",now);check(multi.step==VoiceBookingFlow.Step.CONFIRM);check(multi.origin.equals("El Tunco"));
+        VoiceBookingFlow outOfOrder=new VoiceBookingFlow();outOfOrder.accept("a las 8 am",now);outOfOrder.accept("El Tunco al aeropuerto para dos personas",now);
+        check(outOfOrder.step==VoiceBookingFlow.Step.DATE);outOfOrder.accept("mañana",now);check(outOfOrder.step==VoiceBookingFlow.Step.CONFIRM);check(outOfOrder.start().equals(LocalDateTime.of(2026,12,1,8,0)));
+        VoiceBookingFlow noDate=new VoiceBookingFlow();noDate.accept("viaje",now);noDate.accept("mañana a las 9 am",now);check(noDate.step==VoiceBookingFlow.Step.ORIGIN);
+        noDate.accept("El Tunco al aeropuerto dos personas",now);check(noDate.step==VoiceBookingFlow.Step.CONFIRM);
         System.out.println("VoiceBookingFlow tests passed");
     }
 }

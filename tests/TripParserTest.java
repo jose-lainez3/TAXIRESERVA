@@ -19,6 +19,10 @@ public class TripParserTest {
     eq(f.origin,"El Sunzal");eq(f.destination,"San Salvador");eq(f.passengers,"3");eq(f.price,"45");
     TripParser.Draft g=TripParser.parse("Mañana a las 6 am del aeropuerto hasta El Zonte el precio es 40 dólares",day);
     eq(g.origin,"aeropuerto");eq(g.destination,"El Zonte");eq(g.price,"40");
+    TripParser.Draft h=TripParser.parse("El Tunco al aeropuerto mañana a las ocho de la mañana para dos personas por 35 dólares",day);
+    eq(h.origin,"El Tunco");eq(h.destination,"aeropuerto");eq(h.date,day.plusDays(1));eq(h.time,LocalTime.of(8,0));eq(h.passengers,"2");eq(h.price,"35");
+    TripParser.Draft i=TripParser.parse("Agenda un viaje el 15 de diciembre a las 9 am de El Tunco hacia Los Acantilados son dos personas",day);
+    eq(i.origin,"El Tunco");eq(i.destination,"Los Acantilados");eq(i.date,LocalDate.of(2026,12,15));eq(i.time,LocalTime.of(9,0));
     System.out.println("TripParser tests passed");
   }
 }
