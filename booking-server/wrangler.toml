@@ -3,7 +3,10 @@ main = "src/index.mjs"
 compatibility_date = "2026-11-30"
 workers_dev = true
 [observability]
-enabled = false
+enabled = true
+[observability.logs]
+enabled = true
+invocation_logs = false
 [[durable_objects.bindings]]
 name = "BOOKINGS"
 class_name = "BookingCoordinator"

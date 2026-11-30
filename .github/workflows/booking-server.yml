@@ -20,6 +20,10 @@ jobs:
         with:
           node-version: '22'
       - run: node --check booking-server/src/index.mjs && node --test booking-server/src/rules.test.mjs && python3 booking-server/tests/overlap.py
+      - name: Test actual Workers runtime with simulated Google Calendar
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/booking-runtime" miniflare@4
+          MINIFLARE_PATH="$RUNNER_TEMP/booking-runtime/node_modules/miniflare" node --test booking-server/tests/runtime.test.mjs
   deploy:
     if: github.event_name == 'workflow_dispatch' && inputs.deploy
     needs: test

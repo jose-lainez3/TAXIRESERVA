@@ -9,7 +9,7 @@ public class VoiceBookingFlowTest {
         check(f.step==VoiceBookingFlow.Step.PASSENGERS);
         check(!f.accept("dos",now));check(f.step==VoiceBookingFlow.Step.CONFIRM);
         check(!f.accept("quizás sí",now));check(f.step==VoiceBookingFlow.Step.CONFIRM);
-        check(f.accept("sí confirmar",now));check(f.step==VoiceBookingFlow.Step.SAVING);
+        check(f.accept("sí confirma",now));check(f.step==VoiceBookingFlow.Step.SAVING);
         f.conflict();check(f.step==VoiceBookingFlow.Step.DATE);
         check(!f.accept("15 de diciembre",now));check(f.step==VoiceBookingFlow.Step.TIME);
         check(!f.accept("ocho",now));check(f.step==VoiceBookingFlow.Step.TIME);

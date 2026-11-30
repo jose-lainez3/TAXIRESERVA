@@ -40,7 +40,7 @@ final class VoiceBookingFlow {
         if(raw.isEmpty()||step==Step.SAVING||step==Step.FINISHED)return false;
         if(n.equals("cancelar")||n.equals("cancela")||n.equals("salir")){step=Step.FINISHED;return false;}
         if(step==Step.CONFIRM){
-            if(n.matches("si|si confirmar|si confirmo|confirmar|confirmo|si reserva|si guardalo|si guarda|confirmar reserva")){
+            if(n.matches("si|si confirma|si confirmalo|si confirmar|si confirmo|confirma|confirmalo|confirmar|confirmo|si reserva|si guardalo|si guarda|confirmar reserva")){
                 if(next(now)==Step.CONFIRM){step=Step.SAVING;return true;}
                 step=next(now);return false;
             }
