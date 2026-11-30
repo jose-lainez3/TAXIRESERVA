@@ -1,15 +1,15 @@
 package com.taxisurfcity.agenda;
 
-import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.os.*;
 import android.speech.*;
 import java.util.*;
 
-/** Explicit, bounded on-device standby. No audio capture when the activity is paused. */
+/** Explicit, bounded on-device standby owned by a microphone foreground service. */
 final class WakeListener {
     interface Host {void state(String text,boolean active);void activated(String command);}
-    private final Activity activity;
+    private final Context activity;
     private final Host host;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private SpeechRecognizer recognizer;
@@ -17,18 +17,19 @@ final class WakeListener {
     private int generation,failures;
     private long deadline;
     private String name;
-    WakeListener(Activity activity,Host host){this.activity=activity;this.host=host;}
+    WakeListener(Context activity,Host host){this.activity=activity;this.host=host;}
     boolean active(){return active;}
     boolean supported(){return Build.VERSION.SDK_INT>=31&&SpeechRecognizer.isOnDeviceRecognitionAvailable(activity);}
     void start(String requestedName){
         if(active)return;
         if(!supported()){host.state("Este dispositivo no ofrece reconocimiento local compatible. Usa el chat de voz normal.",false);return;}
-        name=WakePhrase.name(requestedName);active=true;failures=0;deadline=SystemClock.elapsedRealtime()+5*60*1000L;
+        name=WakePhrase.name(requestedName);active=true;failures=0;deadline=SystemClock.elapsedRealtime()+115*60*1000L;
         handler.postDelayed(()->stop("Modo de espera finalizado. Actívalo nuevamente cuando lo necesites."),5*60*1000L);
         listen();
     }
     private void listen(){
         if(!active)return;
+        if(Build.VERSION.SDK_INT<31){stop("El reconocimiento local necesita Android 12 o superior.");return;}
         if(SystemClock.elapsedRealtime()>=deadline){stop("Modo de espera finalizado.");return;}
         release();
         final int turn=++generation;
@@ -47,7 +48,7 @@ final class WakeListener {
                     ArrayList<String> words=b==null?null:b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     // Use the top recognition hypothesis only, to reduce unintended activation.
                     String command=words==null||words.isEmpty()?null:WakePhrase.command(words.get(0),name);
-                    if(command!=null){stop("Asistente activado.");host.activated(command);return;}
+                    if(command!=null){active=false;handler.removeCallbacksAndMessages(null);release();host.activated(command);return;}
                     failures=0;again(600);
                 }
                 public void onError(int e){
