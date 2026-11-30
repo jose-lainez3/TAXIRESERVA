@@ -43,28 +43,27 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then VERSION="${GITHUB_REF_NAME#v}"; fi
           echo "APP_VERSION_NAME=$VERSION" >> "$GITHUB_ENV"
           if [[ -z "$KEYSTORE_B64" || -z "$KEYSTORE_PASSWORD" || -z "$KEY_ALIAS" || -z "$KEY_PASSWORD" ]]; then
-            echo 'Signing secrets are missing; only a debug test APK will be built.'
-            if [[ "$GITHUB_REF" == refs/tags/* ]]; then exit 1; fi
+            echo '::error::Configure the four ANDROID signing secrets before building TaxiReserva.'
+            exit 1
           else
             printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/agenda.jks"
             echo "KEYSTORE_PATH=$RUNNER_TEMP/agenda.jks" >> "$GITHUB_ENV"
           fi
-      - run: gradle --no-daemon lintDebug assembleDebug
-      - if: env.KEYSTORE_PATH != ''
+      - name: Build signed production APK
         run: |
-          gradle --no-daemon assembleRelease
+          gradle --no-daemon lintRelease assembleRelease
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/release/app-release.apk > "$RUNNER_TEMP/apk-info.txt"
+          if grep -q 'application-debuggable' "$RUNNER_TEMP/apk-info.txt"; then
+            echo '::error::The APK is debuggable; refusing to publish.'
+            exit 1
+          fi
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk dist/TaxiReserva.apk
       - uses: actions/upload-artifact@v4
-        if: env.KEYSTORE_PATH == ''
         with:
-          name: agenda-TEST-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: env.KEYSTORE_PATH != ''
-        with:
-          name: agenda-signed
-          path: app/build/outputs/apk/release/app-release.apk
+          name: TaxiReserva
+          path: dist/TaxiReserva.apk
           if-no-files-found: error
       - if: always()
         run: rm -f "$RUNNER_TEMP/agenda.jks"
@@ -77,7 +76,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: agenda-signed
+          name: TaxiReserva
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" app-release.apk --repo "$GITHUB_REPOSITORY" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" TaxiReserva.apk --repo "$GITHUB_REPOSITORY" --generate-notes
