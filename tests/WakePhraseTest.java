@@ -8,7 +8,8 @@ public class WakePhraseTest {
         eq(WakePhrase.command("Hola Ágata, del Tunco al aeropuerto","Ágata"),"del Tunco al aeropuerto");
         eq(WakePhrase.command("OK Mi Asistente reserva para mañana","Mi Asistente"),"reserva para mañana");
         eq(WakePhrase.command("no digas hey TaxiReserva","TaxiReserva"),null);
-        eq(WakePhrase.command("hey TaxiReservas","TaxiReserva"),null);
+        eq(WakePhrase.command("hey TaxiReservas","TaxiReserva"),"");
+        eq(WakePhrase.command("hey TaxiReservaciones","TaxiReserva"),null);
         eq(WakePhrase.command("hey otra cosa","TaxiReserva"),null);
         eq(WakePhrase.validName(""),false);eq(WakePhrase.validName("Nombre!"),false);
         eq(WakePhrase.name(""),"TaxiReserva");
