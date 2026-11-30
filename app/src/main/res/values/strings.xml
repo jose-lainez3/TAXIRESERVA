@@ -1,1 +1,2 @@
-<resources><string name="app_name">TaxiReserva</string><color name="launcher_background">#10372F</color></resources>
+<resources><string name="app_name">TaxiReserva</string><color name="launcher_background">#10372F</color>    <string name="shortcut_dictate">Dictar reserva</string>
+</resources>

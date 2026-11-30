@@ -1,0 +1,5 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="dictate_booking" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/shortcut_dictate">
+        <intent android:action="com.taxisurfcity.agenda.DICTATE" android:targetPackage="com.taxisurfcity.agenda" android:targetClass="com.taxisurfcity.agenda.MainActivity" />
+    </shortcut>
+</shortcuts>

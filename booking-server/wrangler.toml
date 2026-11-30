@@ -1,0 +1,12 @@
+name = "taxireserva-bookings"
+main = "src/index.mjs"
+compatibility_date = "2026-11-30"
+workers_dev = true
+[observability]
+enabled = false
+[[durable_objects.bindings]]
+name = "BOOKINGS"
+class_name = "BookingCoordinator"
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["BookingCoordinator"]
