@@ -49,6 +49,11 @@ jobs:
             printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/agenda.jks"
             echo "KEYSTORE_PATH=$RUNNER_TEMP/agenda.jks" >> "$GITHUB_ENV"
           fi
+      - name: Test local trip parser
+        run: |
+          mkdir -p "$RUNNER_TEMP/parser-tests"
+          javac -d "$RUNNER_TEMP/parser-tests" app/src/main/java/com/taxisurfcity/agenda/TripParser.java tests/TripParserTest.java
+          java -cp "$RUNNER_TEMP/parser-tests" com.taxisurfcity.agenda.TripParserTest
       - name: Build signed production APK
         run: |
           gradle --no-daemon lintRelease assembleRelease
