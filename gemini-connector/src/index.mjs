@@ -17,10 +17,9 @@ async function google(access,path){
  return r.json();
 }
 async function primary(access){
- const j=await google(access,"calendars/primary");
- // Resolve owner through the same authenticated calendar list as the booking server.
+ // Resolve owner through the authenticated calendar list; no extra Google scope needed.
  let page="";
- do{const l=await google(access,"users/me/calendarList?maxResults=250&showHidden=true"+(page?"&pageToken="+encodeURIComponent(page):""));const p=(l.items||[]).find(c=>c.primary&&c.accessRole==="owner"&&c.id===j.id);if(p)return p.id;page=l.nextPageToken||"";}while(page);
+ do{const l=await google(access,"users/me/calendarList?maxResults=250&showHidden=true"+(page?"&pageToken="+encodeURIComponent(page):""));const p=(l.items||[]).find(c=>c.primary&&c.accessRole==="owner"&&typeof c.id==="string"&&c.id.length>0);if(p)return p.id;page=l.nextPageToken||"";}while(page);
  throw Error("No se encontró el calendario principal propio.");
 }
 const defaultHandler={async fetch(req,env){
