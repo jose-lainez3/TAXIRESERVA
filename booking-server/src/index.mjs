@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { validBooking, fingerprint, overlapMessage, resolveAccount, accountNamespace, calendarConflictMessage, bookingReminders } from "./rules.mjs";
 const response=(data,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"no-store"}});
 const base="https://www.googleapis.com/calendar/v3/";
-const revision="2026-11-30-diagnostics-1";
+const revision="2026-11-30-diagnostics-2";
 function diagnostic(stage,e){
   // Do not log tokens, calendar IDs, titles, request bodies or upstream error text.
   console.error("booking_error",JSON.stringify({revision,stage,type:e?.name||"Error"}));
@@ -18,7 +18,10 @@ async function health(env){
   }catch(e){diagnostic("health-storage",e);return response({service:"TaxiReserva",configured:!!env.BOOKINGS,mode:"independent-accounts",revision,storage:"error"},503)}
 }
 async function google(token,path,method="GET",body){
-  return fetch(base+path,{method,redirect:"error",signal:AbortSignal.timeout(12000),headers:{Authorization:token,"Content-Type":"application/json"},...(body?{body:JSON.stringify(body)}:{})});
+  // Manual mode is supported by older Workers runtimes; never follow a redirect with credentials.
+  const r=await fetch(base+path,{method,redirect:"manual",signal:AbortSignal.timeout(12000),headers:{Authorization:token,"Content-Type":"application/json"},...(body?{body:JSON.stringify(body)}:{})});
+  if(r.status>=300&&r.status<400)throw Error("Unexpected Google redirect");
+  return r;
 }
 async function authorize(token,calendar,env){
   let page="";const calendars=[];

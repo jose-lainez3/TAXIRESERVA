@@ -3,21 +3,28 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {fileURLToPath} from "node:url";
 const require=createRequire(import.meta.url);
-const {Miniflare,createFetchMock}=require(process.env.MINIFLARE_PATH||"miniflare");
+const {Miniflare}=require(process.env.MINIFLARE_PATH||"miniflare");
 test("real Worker runtime: SQLite, Google mock, conflict, account isolation",async()=>{
-  const fetchMock=createFetchMock();fetchMock.disableNetConnect();
-  const pool=fetchMock.get("https://www.googleapis.com");
-  const root="/calendar/v3/";
   const accounts=["a@example.com","b@example.com"];
-  for(const account of accounts){
-    const auth="Bearer "+account;
-    pool.intercept({path:/\/calendar\/v3\/users\/me\/calendarList\?/,method:"GET",headers:{authorization:auth}}).reply(200,JSON.stringify({items:[{id:account,primary:true,accessRole:"owner"}]})).persist();
-    const events=root+"calendars/"+encodeURIComponent(account)+"/events";
-    pool.intercept({path:events+"/"+(account===accounts[0]?"a":"c").repeat(32),method:"GET"}).reply(404,"{}");
-    pool.intercept({path:p=>p.startsWith(events+"?"),method:"GET"}).reply(200,'{"items":[]}');
-    pool.intercept({path:events,method:"POST"}).reply(200,JSON.stringify({id:(account===accounts[0]?"a":"c").repeat(32),reminders:{useDefault:false,overrides:[{method:"popup",minutes:1440},{method:"popup",minutes:120},{method:"popup",minutes:30}]}}));
+  const stored=new Map();
+  const calls=[];
+  async function outboundService(request){
+    const url=new URL(request.url),account=request.headers.get("Authorization")?.replace(/^Bearer /,"");
+    calls.push([request.method,url.pathname]);
+    if(url.origin!=="https://www.googleapis.com"||!accounts.includes(account))return Response.json({error:"unexpected request"},{status:403});
+    if(url.pathname==="/calendar/v3/users/me/calendarList")return Response.json({items:[{id:account,primary:true,accessRole:"owner"}]});
+    const path="/calendar/v3/calendars/"+encodeURIComponent(account)+"/events";
+    if(url.pathname.startsWith(path+"/")&&request.method==="GET"){
+      const event=stored.get(account+":"+url.pathname.slice(path.length+1));
+      return event?Response.json(event):Response.json({},{status:404});
+    }
+    if(url.pathname===path&&request.method==="GET")return Response.json({items:[...stored.entries()].filter(([key])=>key.startsWith(account+":")).map(([,value])=>value)});
+    if(url.pathname===path&&request.method==="POST"){
+      const event=await request.json();stored.set(account+":"+event.id,event);return Response.json(event,{status:201});
+    }
+    return Response.json({error:"unexpected route"},{status:404});
   }
-  const mf=new Miniflare({modules:true,scriptPath:fileURLToPath(new URL("../src/index.mjs",import.meta.url)),compatibilityDate:"2026-08-06",durableObjects:{BOOKINGS:{className:"BookingCoordinator",useSQLite:true}},fetchMock});
+  const mf=new Miniflare({modules:true,scriptPath:fileURLToPath(new URL("../src/index.mjs",import.meta.url)),compatibilityDate:"2026-08-06",durableObjects:{BOOKINGS:{className:"BookingCoordinator",useSQLite:true}},outboundService});
   try{
     const health=await mf.dispatchFetch("http://localhost/health");assert.equal(health.status,200,await health.clone().text());assert.equal((await health.json()).storage,"ok");
     const start=Date.now()+86400000;
@@ -25,5 +32,8 @@ test("real Worker runtime: SQLite, Google mock, conflict, account isolation",asy
     const a=await book(accounts[0],"a");assert.equal(a.status,201,await a.clone().text());
     const conflict=await book(accounts[0],"b");assert.equal(conflict.status,409,await conflict.clone().text());assert.match((await conflict.json()).message,/Viaje de A a B/);
     const c=await book(accounts[1],"c");assert.equal(c.status,201,await c.clone().text());
-  }finally{await mf.dispose();await fetchMock.close();}
+    assert.equal(stored.size,2);assert.deepEqual((await c.json()).reminders.overrides.map(x=>x.minutes),[1440,120,30]);
+    const retry=await book(accounts[0],"a");assert.equal(retry.status,200,await retry.clone().text());assert.equal(stored.size,2);
+    assert.equal(calls.filter(x=>x[0]==="POST").length,2);
+  }finally{await mf.dispose();}
 });

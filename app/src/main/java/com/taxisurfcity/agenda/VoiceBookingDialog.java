@@ -3,6 +3,10 @@ package com.taxisurfcity.agenda;
 import android.app.*;
 import android.content.*;
 import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.*;
@@ -30,7 +34,10 @@ final class VoiceBookingDialog {
     private final LinearLayout messages;
     private final ScrollView scroll;
     private final EditText input;
-    private final Button mic,send;
+    private final VoiceOrb mic;
+    private final Button send;
+    private final VoiceWave wave;
+    private final TextView voiceHint;
     private TextToSpeech tts;
     private boolean ready=false,closed=false,listening=false,autoPending=false,foreground=true,external=false,permissionPending=false,permissionDenied=false;
     private SpeechRecognizer recognizer;
@@ -44,12 +51,17 @@ final class VoiceBookingDialog {
         LinearLayout root=new LinearLayout(a);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(16),dp(18),dp(12));root.setBackgroundColor(0xff10241f);
         LinearLayout heading=new LinearLayout(a);heading.setGravity(Gravity.CENTER_VERTICAL);
         TextView title=label("Asistente de voz",22,0xffedc16b);title.setTypeface(null,Typeface.BOLD);heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        Button close=new Button(a);close.setText("Cerrar");close.setOnClickListener(v->dialog.dismiss());heading.addView(close);root.addView(heading);
+        Button close=new Button(a);close.setText("Cerrar");close.setAllCaps(false);close.setTextColor(0xffedc16b);close.setBackground(makeBg(0xff243e35,16));close.setOnClickListener(v->dialog.dismiss());heading.addView(close);root.addView(heading);
         TextView subtitle=label("TaxiReserva · confirma antes de agendar",13,0xffb8cec5);root.addView(subtitle);
-        voiceState=label("Preparando conversación…",14,0xffedc16b);root.addView(voiceState);
-        scroll=new ScrollView(a);scroll.setFillViewport(true);messages=new LinearLayout(a);messages.setOrientation(LinearLayout.VERTICAL);scroll.addView(messages);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        input=new EditText(a);input.setSingleLine(false);input.setMaxLines(3);input.setTextColor(Color.WHITE);input.setHintTextColor(0xffb8cec5);input.setHint("Escribe si prefieres...");root.addView(input);
-        LinearLayout controls=new LinearLayout(a);mic=new Button(a);mic.setText("🎙 Hablar");mic.setOnClickListener(v->{silentRetries=0;permissionDenied=false;listen();});send=new Button(a);send.setText("Enviar");send.setOnClickListener(v->{String s=input.getText().toString().trim();if(!s.isEmpty()){input.setText("");stopNative();answer(s);}});controls.addView(mic,new LinearLayout.LayoutParams(0,-2,1));controls.addView(send,new LinearLayout.LayoutParams(0,-2,1));root.addView(controls);
+        scroll=new ScrollView(a);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);messages=new LinearLayout(a);messages.setOrientation(LinearLayout.VERTICAL);scroll.addView(messages);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout panel=new LinearLayout(a);panel.setOrientation(LinearLayout.VERTICAL);panel.setGravity(Gravity.CENTER_HORIZONTAL);panel.setPadding(dp(4),dp(8),dp(4),dp(12));root.addView(panel,new LinearLayout.LayoutParams(-1,-2));
+        wave=new VoiceWave(a);panel.addView(wave,new LinearLayout.LayoutParams(dp(210),dp(70)));
+        mic=new VoiceOrb(a);mic.setContentDescription("Activar micrófono");mic.setOnClickListener(v->{silentRetries=0;permissionDenied=false;listen();});LinearLayout.LayoutParams orbParams=new LinearLayout.LayoutParams(dp(66),dp(66));orbParams.topMargin=dp(4);panel.addView(mic,orbParams);
+        voiceState=label("Preparando conversación…",16,0xffedc16b);voiceState.setGravity(Gravity.CENTER);voiceState.setTypeface(null,Typeface.BOLD);LinearLayout.LayoutParams statusParams=new LinearLayout.LayoutParams(-1,-2);statusParams.topMargin=dp(10);panel.addView(voiceState,statusParams);
+        voiceHint=label("No necesitas pulsar ningún botón.",13,0xffb8cec5);voiceHint.setGravity(Gravity.CENTER);LinearLayout.LayoutParams hintParams=new LinearLayout.LayoutParams(-1,-2);hintParams.topMargin=dp(5);panel.addView(voiceHint,hintParams);
+        LinearLayout controls=new LinearLayout(a);controls.setGravity(Gravity.CENTER_VERTICAL);
+        input=new EditText(a);input.setSingleLine(false);input.setMaxLines(3);input.setTextColor(Color.WHITE);input.setHintTextColor(0xffb8cec5);input.setTextSize(14);input.setHint("Escribe si prefieres…");controls.addView(input,new LinearLayout.LayoutParams(0,-2,1));
+        send=new Button(a);send.setText("Enviar");send.setAllCaps(false);send.setTextColor(0xffedc16b);send.setBackground(makeBg(0xff243e35,16));send.setOnClickListener(v->{String s=input.getText().toString().trim();if(!s.isEmpty()){input.setText("");stopNative();answer(s);}});LinearLayout.LayoutParams sendParams=new LinearLayout.LayoutParams(dp(80),dp(44));sendParams.leftMargin=dp(8);controls.addView(send,sendParams);root.addView(controls);
         dialog.setContentView(root);dialog.setOnDismissListener(d->shutdown());dialog.show();
         Window w=dialog.getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setLayout(-1,-1);w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);}
         String welcome=flow.prompt();bubble(welcome,false);pendingSpeech=welcome;autoPending=true;
@@ -76,10 +88,49 @@ final class VoiceBookingDialog {
     private TextView label(String s,int size,int color){TextView t=new TextView(activity);t.setText(s);t.setTextSize(size);t.setTextColor(color);return t;}
     private void bubble(String text,boolean user){
         TextView t=label(text,16,Color.WHITE);t.setPadding(dp(13),dp(10),dp(13),dp(10));GradientDrawable bg=new GradientDrawable();bg.setColor(user?0xff3f6555:0xff243e35);bg.setCornerRadius(dp(14));t.setBackground(bg);
-        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,-2);p.gravity=user?Gravity.END:Gravity.START;p.setMargins(0,dp(8),0,0);t.setMaxWidth(Math.max(dp(180),activity.getResources().getDisplayMetrics().widthPixels-dp(72)));messages.addView(t,p);scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,-2);p.gravity=user?Gravity.END:Gravity.START;if(!user)p.width=-1;p.setMargins(0,dp(8),0,0);t.setMaxWidth(Math.max(dp(180),activity.getResources().getDisplayMetrics().widthPixels-dp(72)));messages.addView(t,p);scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
     }
     private boolean canListen(){return active()&&foreground&&!activity.isFinishing()&&!activity.isDestroyed()&&flow.step!=VoiceBookingFlow.Step.SAVING&&flow.step!=VoiceBookingFlow.Step.FINISHED;}
-    private void state(String text){if(!closed)voiceState.setText(text);}
+    private void state(String text){
+        if(closed)return;voiceState.setText(text);
+        boolean hearing=text.startsWith("Escuchando")||text.startsWith("Activando")||text.startsWith("Volviendo");
+        boolean speaking=text.startsWith("Asistente hablando");
+        wave.mode=hearing?1:speaking?2:0;wave.invalidate();mic.invalidate();
+        voiceHint.setText(hearing?"No necesitas pulsar ningún botón.":speaking?"El micrófono se activará al terminar.":flow.step==VoiceBookingFlow.Step.FINISHED?"Puedes cerrar esta conversación.":flow.step==VoiceBookingFlow.Step.SAVING?"Validando el horario de tu viaje.":"Pulsa el micrófono o escribe para continuar.");
+    }
+    private GradientDrawable makeBg(int color,int radius){GradientDrawable shape=new GradientDrawable();shape.setColor(color);shape.setCornerRadius(dp(radius));return shape;}
+    private final class VoiceWave extends View {
+        final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        final float[] bars={.12f,.25f,.43f,.62f,.35f,.83f,.56f,.94f,.47f,.66f,.28f,.48f,.19f,.12f};
+        int mode=0;float level=.35f;
+        VoiceWave(Context context){super(context);setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);}
+        @Override protected void onDraw(Canvas canvas){
+            super.onDraw(canvas);
+            float spacing=getWidth()/16f,center=getHeight()/2f,now=SystemClock.uptimeMillis()/260f;
+            paint.setColor(0xffedc16b);paint.setAlpha(mode==0?100:255);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeWidth(dp(4));
+            for(int i=0;i<bars.length;i++){
+                float pulse=mode==0?.36f:(.76f+.24f*(float)Math.sin(now+i*.67f))*(mode==1?.65f+.35f*level:1f);
+                float half=Math.max(dp(2),bars[i]*getHeight()*.39f*pulse);
+                float x=getWidth()/2f+(i-(bars.length-1)/2f)*spacing;
+                canvas.drawLine(x,center-half,x,center+half,paint);
+            }
+            if(mode!=0&&active()&&foreground)postInvalidateDelayed(45);
+        }
+    }
+    private final class VoiceOrb extends View {
+        final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        VoiceOrb(Context context){super(context);setClickable(true);setFocusable(true);}
+        @Override public void setEnabled(boolean enabled){super.setEnabled(enabled);invalidate();}
+        @Override protected void onDraw(Canvas canvas){
+            super.onDraw(canvas);float cx=getWidth()/2f,cy=getHeight()/2f,r=Math.min(cx,cy);
+            paint.setStyle(Paint.Style.FILL);paint.setColor(isEnabled()?0xffedc16b:0xff527064);canvas.drawCircle(cx,cy,r-dp(2),paint);
+            paint.setColor(0xff10241f);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(3));paint.setStrokeCap(Paint.Cap.ROUND);
+            float unit=r/32f;
+            canvas.drawRoundRect(new RectF(cx-4.5f*unit,cy-13*unit,cx+4.5f*unit,cy+3*unit),5*unit,5*unit,paint);
+            canvas.drawArc(new RectF(cx-10*unit,cy-8*unit,cx+10*unit,cy+10*unit),0,180,false,paint);
+            canvas.drawLine(cx,cy+10*unit,cx,cy+15*unit,paint);canvas.drawLine(cx-5*unit,cy+15*unit,cx+5*unit,cy+15*unit,paint);
+        }
+    }
     private void speak(String text,boolean follow){
         if(closed)return;stopNative();pendingSpeech=text;autoPending=follow;
         if(!foreground){autoPending=false;return;}
@@ -122,7 +173,7 @@ final class VoiceBookingDialog {
             recognizer.setRecognitionListener(new RecognitionListener(){
                 public void onReadyForSpeech(Bundle params){if(attempt==listenGeneration)state("Escuchando… habla ahora");}
                 public void onBeginningOfSpeech(){if(attempt==listenGeneration)state("Escuchando tu respuesta…");}
-                public void onRmsChanged(float rms){}
+                public void onRmsChanged(float rms){if(attempt==listenGeneration){wave.level=Math.max(0f,Math.min(1f,(rms+2f)/12f));}}
                 public void onBufferReceived(byte[] buffer){}
                 public void onEndOfSpeech(){if(attempt==listenGeneration)state("Interpretando respuesta…");}
                 public void onPartialResults(Bundle results){}
@@ -198,5 +249,5 @@ final class VoiceBookingDialog {
     void conflict(String detail){if(!active())return;flow.conflict();mic.setEnabled(true);send.setEnabled(true);ask("No puedo agendar ese horario. "+detail.trim().replace("\n• "," ").replace("• ","")+" Elige otro horario. "+flow.prompt(),true);}
     void retry(String msg){if(!active())return;flow.retryConfirmation();mic.setEnabled(true);send.setEnabled(true);ask(msg+" "+flow.prompt(),true);}
     void finish(String msg){if(!active())return;flow.step=VoiceBookingFlow.Step.FINISHED;mic.setEnabled(false);send.setEnabled(false);ask(msg,false);}
-    private void shutdown(){if(closed)return;closed=true;stopNative();handler.removeCallbacksAndMessages(null);if(tts!=null){tts.stop();tts.shutdown();tts=null;}}
+    private void shutdown(){if(closed)return;closed=true;wave.mode=0;stopNative();handler.removeCallbacksAndMessages(null);if(tts!=null){tts.stop();tts.shutdown();tts=null;}}
 }
