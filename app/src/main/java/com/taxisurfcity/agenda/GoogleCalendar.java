@@ -67,7 +67,7 @@ final class GoogleCalendar {
     <T> void run(boolean interactive,Work<T> work,Done<T> done){
         authorize(interactive,new Done<String>(){public void fail(String m){done.fail(m);}public void ok(String access){
             new Thread(()->{try{T value=work.run(access);activity.runOnUiThread(()->{if(!activity.isDestroyed())done.ok(value);});}
-            catch(Exception e){activity.runOnUiThread(()->{if(activity.isDestroyed())return;if(e instanceof HttpError&&((HttpError)e).code==401){token="";tokenAt=0;}done.fail(e instanceof BookingConflict?e.getMessage():e instanceof SecurityException?"La cuenta o el calendario autorizado no coincide. Vuelve a conectar con Google.":e instanceof HttpError?e.getMessage():"No se pudo consultar Google Calendar. Comprueba la conexión y vuelve a intentar.");});}},"GoogleCalendar-API").start();
+            catch(Exception e){activity.runOnUiThread(()->{if(activity.isDestroyed())return;if((e instanceof HttpError&&((HttpError)e).code==401)||(e instanceof CentralBookings.ServerError&&((CentralBookings.ServerError)e).status==401)){token="";tokenAt=0;}done.fail(e instanceof BookingConflict?e.getMessage():e instanceof SecurityException?"La cuenta o el calendario autorizado no coincide. Vuelve a conectar con Google.":e instanceof HttpError||e instanceof CentralBookings.ServerError?e.getMessage():"No se pudo consultar Google Calendar. Comprueba la conexión y vuelve a intentar.");});}},"GoogleCalendar-API").start();
         }});
     }
     private static String enc(String s){return UriEncoder.encode(s);}

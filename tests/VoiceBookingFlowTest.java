@@ -20,6 +20,13 @@ public class VoiceBookingFlowTest {
         g.accept("viaje",now);check(g.step==VoiceBookingFlow.Step.ORIGIN);
         g.accept("El Tunco",now);g.accept("Aeropuerto",now);g.accept("mañana",now);g.accept("14:30",now);g.accept("3",now);
         check(g.step==VoiceBookingFlow.Step.CONFIRM);check(g.accept("confirmo",now));
+        VoiceBookingFlow partial=new VoiceBookingFlow();
+        partial.accept("hoy a la una de la tarde",now);
+        check(partial.step==VoiceBookingFlow.Step.ORIGIN);
+        partial.accept("de El Tunco hacia el aeropuerto son dos personas",now);
+        check(partial.step==VoiceBookingFlow.Step.CONFIRM);
+        check(partial.origin.equals("El Tunco"));check(partial.destination.equals("el aeropuerto"));check(partial.passengers.equals("2"));
+        partial.accept("no",now);check(partial.step==VoiceBookingFlow.Step.REQUEST);
         System.out.println("VoiceBookingFlow tests passed");
     }
 }

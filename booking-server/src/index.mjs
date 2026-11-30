@@ -9,7 +9,7 @@ async function authorize(token,calendar,env){
   let page="";const calendars=[];
   do {
     const r=await google(token,"users/me/calendarList?maxResults=250&showHidden=true"+(page?"&pageToken="+encodeURIComponent(page):""));
-    if(!r.ok)return null;
+    if(!r.ok)throw new Error("GOOGLE_AUTH_HTTP_"+r.status);
     const j=await r.json();
     calendars.push(...(j.items||[]));
     page=j.nextPageToken||"";
@@ -31,7 +31,7 @@ export default {
       if(!account)return response({message:"La cuenta no está autorizada o el calendario no es de su propiedad."},403);
       const namespace=await accountNamespace(account);
       return await env.BOOKINGS.get(env.BOOKINGS.idFromName(namespace)).fetch("https://internal/reserve",{method:"POST",headers:{Authorization:token,"Content-Type":"application/json"},body:JSON.stringify(b)});
-    }catch{return response({message:"No se pudo verificar o confirmar la reserva. No utilices otro canal para reintentar."},503)}
+    }catch(e){const code=/^GOOGLE_AUTH_HTTP_(\d+)$/.exec(String(e?.message||""));if(code)return response({message:"Google no autorizó la consulta (HTTP "+code[1]+"). Reconecta Google Calendar."},Number(code[1])===401?401:503);return response({message:"No se pudo verificar o confirmar la reserva en Cloudflare. No utilices otro canal para reintentar."},503)}
   }
 };
 export class BookingCoordinator extends DurableObject {
@@ -64,11 +64,11 @@ export class BookingCoordinator extends DurableObject {
         this.sql.exec("UPDATE bookings SET state='confirmed' WHERE id=?",id);
         return response(j);
       }
-      if(existing.status!==404||claim.confirmed)return response({message:"No se pudo confirmar el estado anterior. El horario sigue protegido."},503);
+      if(existing.status!==404||claim.confirmed)return response({message:"No se pudo confirmar el estado anterior (Google HTTP "+existing.status+"). El horario sigue protegido."},503);
       let page="";
       do{
         const r=await google(token,path+"?singleEvents=true&showDeleted=false&maxResults=2500&timeMin="+encodeURIComponent(new Date(b.start).toISOString())+"&timeMax="+encodeURIComponent(new Date(b.end).toISOString())+(page?"&pageToken="+encodeURIComponent(page):""));
-        if(!r.ok)return response({message:"Google no confirmó disponibilidad. El horario sigue protegido."},503);
+        if(!r.ok)return response({message:"Google no confirmó disponibilidad (HTTP "+r.status+"). El horario sigue protegido."},503);
         const j=await r.json();
         if((j.items||[]).some(e=>e.status!=="cancelled")){
           if(claim.fresh)this.sql.exec("DELETE FROM bookings WHERE id=? AND state='pending'",id);
@@ -78,7 +78,7 @@ export class BookingCoordinator extends DurableObject {
       }while(page);
       const payload={id,summary:b.title,location:b.location,description:b.description,start:{dateTime:new Date(b.start).toISOString(),timeZone:"America/El_Salvador"},end:{dateTime:new Date(b.end).toISOString(),timeZone:"America/El_Salvador"},reminders:{useDefault:false,overrides:[{method:"popup",minutes:30}]}};
       const r=await google(token,path,"POST",payload);
-      if(!r.ok)return response({message:"Google no confirmó la creación. El horario queda protegido; reintenta la misma solicitud."},503);
+      if(!r.ok)return response({message:"Google no confirmó la creación (HTTP "+r.status+"). El horario queda protegido; reintenta la misma solicitud."},503);
       const j=await r.json();
       this.sql.exec("UPDATE bookings SET state='confirmed' WHERE id=?",id);
       return response(j,201);

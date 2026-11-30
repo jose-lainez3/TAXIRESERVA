@@ -44,15 +44,22 @@ final class VoiceBookingFlow {
                 if(next(now)==Step.CONFIRM){step=Step.SAVING;return true;}
                 step=next(now);return false;
             }
-            if(n.matches("no|no confirmar|cambiar|cambiar datos|cambiar horario|otra hora|otro horario")){date=null;time=null;step=Step.DATE;}
+            if(n.matches("no|no confirmar|cambiar|cambiar datos|cambiar horario|otra hora|otro horario")){origin="";destination="";passengers="";price="";driver="";date=null;time=null;step=Step.REQUEST;}
             return false;
         }
         TripParser.Draft d=TripParser.parse(raw,now.toLocalDate());
         switch(step){
             case REQUEST:
                 origin=d.origin;destination=d.destination;passengers=d.passengers;price=d.price;driver=d.driver;date=d.date;time=d.time;break;
-            case ORIGIN:if(safePlace(raw))origin=raw;break;
-            case DESTINATION:if(safePlace(raw))destination=raw;break;
+            case ORIGIN:case DESTINATION:
+                if(!d.origin.isEmpty()&&!d.destination.isEmpty()){origin=d.origin;destination=d.destination;}
+                else {
+                    String place=raw.replaceFirst("(?iu)^(?:desde|del|de|hacia|hasta|al|a)\\s+","").replaceFirst("(?iu)\\s+(?:son|somos|para|con)\\s+.*$","").trim();
+                    if(safePlace(place)&&!norm(place).matches(".*\\b(hacia|hasta|pasajeros|personas)\\b.*")){
+                        if(step==Step.ORIGIN)origin=place;else destination=place;
+                    }
+                }
+                break;
             case DATE:
                 date=d.date;
                 if(date==null){
@@ -71,6 +78,8 @@ final class VoiceBookingFlow {
                 break;
             default:break;
         }
+        // Merge facts from follow-up turns, rather than discarding them when a different field was requested.
+        if(step!=Step.REQUEST){if(!d.origin.isEmpty()&&!d.destination.isEmpty()){origin=d.origin;destination=d.destination;}if(!d.passengers.isEmpty())passengers=d.passengers;if(!d.price.isEmpty())price=d.price;if(!d.driver.isEmpty())driver=d.driver;if(d.date!=null)date=d.date;if(d.time!=null)time=d.time;}
         step=next(now);return false;
     }
     void conflict(){date=null;time=null;step=Step.DATE;}
