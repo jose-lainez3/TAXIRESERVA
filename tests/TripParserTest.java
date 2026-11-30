@@ -13,6 +13,12 @@ public class TripParserTest {
     TripParser.Draft d=TripParser.parse("viaje 15/12/2026 a las 2 pm desde A hasta B, un pasajero",day);
     eq(d.date,LocalDate.of(2026,12,15));eq(d.time,LocalTime.of(14,0));eq(d.passengers,"1");
     eq(TripParser.parse("a las 9 de la mañana",day).date,null);
+    TripParser.Draft e=TripParser.parse("OK Google agenda un viaje para mañana a las 5 de la mañana saliendo del aeropuerto hacia el Tunco son dos personas el precio de 35 dólares",day);
+    eq(e.date,day.plusDays(1));eq(e.time,LocalTime.of(5,0));eq(e.origin,"aeropuerto");eq(e.destination,"el Tunco");eq(e.passengers,"2");eq(e.price,"35");
+    TripParser.Draft f=TripParser.parse("Hoy a las 4 pm saliendo de El Sunzal con destino a San Salvador somos tres personas la tarifa es de $45",day);
+    eq(f.origin,"El Sunzal");eq(f.destination,"San Salvador");eq(f.passengers,"3");eq(f.price,"45");
+    TripParser.Draft g=TripParser.parse("Mañana a las 6 am del aeropuerto hasta El Zonte el precio es 40 dólares",day);
+    eq(g.origin,"aeropuerto");eq(g.destination,"El Zonte");eq(g.price,"40");
     System.out.println("TripParser tests passed");
   }
 }

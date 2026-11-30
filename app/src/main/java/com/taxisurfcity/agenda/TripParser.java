@@ -18,11 +18,14 @@ final class TripParser {
     private static String place(String s){return s.trim().replaceAll("^[\\s,;:]+|[\\s,;:.]+$","");}
     static Draft parse(String input,LocalDate today){
         Draft d=new Draft();String s=input.trim(),p=plain(s);
-        // Route matching preserves place spelling and accents. Stop at a recognized clause.
-        String end="(?=\\s*(?:[,;]|$|\\b(?:a\\s+las?|hoy|ma[ñn]ana|pasado\\s+ma[ñn]ana|para\\s+(?:"+NUMBER+")\\s+(?:pasajeros?|personas?)|con\\s+(?:"+NUMBER+")\\s+(?:pasajeros?|personas?)|(?:"+NUMBER+")\\s+(?:pasajeros?|personas?)|por\\s+(?:\\$\\s*)?\\d|tarifa|conductor|chofer|ch[oó]fer)\\b))";
-        Matcher route=Pattern.compile("\\bdesde\\s+(.+?)\\s+(?:hacia|hasta|al|a)\\s+(.+?)"+end,Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE).matcher(s);
+        // Prefer explicit departure phrases. Stop before passenger, fare, date or driver clauses.
+        String people="(?:"+NUMBER+")\\s+(?:pasajeros?|personas?)";
+        String end="(?=\\s*(?:[,;]|$|\\b(?:a\\s+las?|hoy|ma[ñn]ana|pasado\\s+ma[ñn]ana|(?:para|con|son|somos|ser[ií]an|van|viajan)\\s+"+people+"|"+people+"|por\\s+(?:\\$\\s*)?\\d|(?:el\\s+)?precio|(?:la\\s+)?tarifa|(?:el\\s+)?costo|conductor|chofer|ch[oó]fer|el\\s+d[ií]a)\\b))";
+        String departure="(?:saliendo|salir|salimos|sale|partiendo|partir|partimos)\\s+(?:desde|del|de)|(?:origen|punto\\s+de\\s+salida)\\s*[: ]\\s*|desde";
+        String direction="(?:hacia|hasta|con\\s+destino\\s+a|rumbo\\s+a|llegando\\s+a|al|a)";
+        Matcher route=Pattern.compile("\\b(?:"+departure+")\\s*(.+?)\\s+"+direction+"\\s+(.+?)"+end,Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE).matcher(s);
         boolean found=route.find();
-        if(!found){route=Pattern.compile("\\bde\\s+(?!la\\s+(?:ma[ñn]ana|tarde|noche|madrugada)\\b)(.+?)\\s+(?:hacia|hasta|al|a)\\s+(.+?)"+end,Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE).matcher(s);found=route.find();}
+        if(!found){route=Pattern.compile("\\b(?:del|de)\\s+(?!la\\s+(?:ma[ñn]ana|tarde|noche|madrugada)\\b)(.+?)\\s+"+direction+"\\s+(.+?)"+end,Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE).matcher(s);found=route.find();}
         if(found){d.origin=place(route.group(1));d.destination=place(route.group(2));}
         String passengers=group(p,"\\b("+NUMBER+")\\s+(?:pasajeros?|personas?)\\b",1);
         int n=number(passengers);if(n>0&&n<=100)d.passengers=Integer.toString(n);
