@@ -46,11 +46,11 @@ final class VoiceBookingDialog {
     private final TextView voiceState;
     private int generation=0;
     private String pendingSpeech="";
-    VoiceBookingDialog(Activity a,Host h){
+    VoiceBookingDialog(Activity a,Host h,String assistantName,String initialRequest){
         activity=a;host=h;dialog=new Dialog(a);
         LinearLayout root=new LinearLayout(a);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(16),dp(18),dp(12));root.setBackgroundColor(0xff10241f);
         LinearLayout heading=new LinearLayout(a);heading.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title=label("Asistente de voz",22,0xffedc16b);title.setTypeface(null,Typeface.BOLD);heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        TextView title=label(assistantName+" · Asistente de voz",22,0xffedc16b);title.setTypeface(null,Typeface.BOLD);heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         Button close=new Button(a);close.setText("Cerrar");close.setAllCaps(false);close.setTextColor(0xffedc16b);close.setBackground(makeBg(0xff243e35,16));close.setOnClickListener(v->dialog.dismiss());heading.addView(close);root.addView(heading);
         TextView subtitle=label("TaxiReserva · confirma antes de agendar",13,0xffb8cec5);root.addView(subtitle);
         scroll=new ScrollView(a);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);messages=new LinearLayout(a);messages.setOrientation(LinearLayout.VERTICAL);scroll.addView(messages);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
@@ -64,7 +64,12 @@ final class VoiceBookingDialog {
         send=new Button(a);send.setText("Enviar");send.setAllCaps(false);send.setTextColor(0xffedc16b);send.setBackground(makeBg(0xff243e35,16));send.setOnClickListener(v->{String s=input.getText().toString().trim();if(!s.isEmpty()){input.setText("");stopNative();answer(s);}});LinearLayout.LayoutParams sendParams=new LinearLayout.LayoutParams(dp(80),dp(44));sendParams.leftMargin=dp(8);controls.addView(send,sendParams);root.addView(controls);
         dialog.setContentView(root);dialog.setOnDismissListener(d->shutdown());dialog.show();
         Window w=dialog.getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setLayout(-1,-1);w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);}
-        String welcome=flow.prompt();bubble(welcome,false);pendingSpeech=welcome;autoPending=true;
+        String welcome;
+        if(initialRequest!=null&&!initialRequest.trim().isEmpty()){
+            bubble(initialRequest,true);flow.accept(initialRequest,LocalDateTime.now(zone));welcome=flow.prompt();
+        }else welcome="Hola, soy "+assistantName+". "+flow.prompt();
+        if(flow.step==VoiceBookingFlow.Step.FINISHED){welcome="Conversación cancelada.";mic.setEnabled(false);send.setEnabled(false);}
+        bubble(welcome,false);pendingSpeech=welcome;autoPending=flow.step!=VoiceBookingFlow.Step.FINISHED;
         tts=new TextToSpeech(a,status->handler.post(()->{
             if(closed||tts==null)return;
             if(status==TextToSpeech.SUCCESS){
