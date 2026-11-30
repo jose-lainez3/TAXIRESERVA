@@ -20,7 +20,18 @@ final class TripParser {
     private static final String NAMED_DATE="\\b(?:el\\s+)?(\\d{1,2})\\s+de\\s+("+MONTHS+")(?:\\s+(?:de|del)\\s+(\\d{4}))?\\b";
     private static final String HOUR="\\b(?:a\\s+las?|a\\s+la)\\s+("+NUMBER+")(?:\\s*[:.]\\s*(\\d{2})|\\s+y\\s+(media|cuarto))?\\s*(a\\.?\\s*m\\.?|p\\.?\\s*m\\.?|(?:de|por|en) la manana|(?:de|por|en) la tarde|(?:de|por|en) la noche|del mediodia|de la madrugada)?";
     private static final int FLAGS=Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE;
-    private static String cleanPlace(String s){return place(s).replaceFirst("(?iu)^(?:desde|del|de|hacia|hasta|al|a)\\s+","").trim();}
+    private static String cleanPlace(String s){
+        return place(s).replaceFirst("(?iu)^(?:desde|del|de|hacia|hasta|al|a)\\s+","")
+            .replaceFirst("(?iu)\\s+(?:(?:para|por)\\s+)?(?:con|para|por|son|somos)(?:\\s+un[ao]?)?$","").trim();
+    }
+    static boolean validPlace(String s){
+        if(s==null||s.trim().isEmpty()||s.length()>200)return false;
+        String n=plain(s).trim();
+        if(!n.matches(".*\\p{L}.*"))return false;
+        if(n.matches("(?s)^(?:el|la|los|las|un|una|de|del|desde|a|al|hacia|hasta|con|para|por|si|no|correcto|confirmar|confirma|cancelar|viaje|reserva|agenda|saliendo|salir|salimos|sale|partiendo|partir|partimos|origen|destino|quiero|necesito)(?:\\s+(?:de|del|desde|a|al|el|la|los|las|un|una|hacia|hasta|con|para|por))*$"))return false;
+        if(n.matches("(?s).*\\b(?:saliendo|salimos|salir|partiendo|partimos|pasajeros?|personas?|dolares?|precio|tarifa|costo|hoy|manana|confirmar|confirmo|agendar|reservar)\\b.*"))return false;
+        return !n.matches("(?s).*\\b(?:con|para|por|hacia|hasta|desde|a|al|de|del|un|una)$");
+    }
     static Draft parse(String input,LocalDate today){
         Draft d=new Draft();String s=input.trim(),p=plain(s);
         // Remove temporal clauses before looking for a route, so "de diciembre"
@@ -30,7 +41,7 @@ final class TripParser {
             .replaceAll("\\b(?:\\d{4}-\\d{1,2}-\\d{1,2}|\\d{1,2}[/-]\\d{1,2}(?:[/-]\\d{4})?)\\b",", ")
             .replaceAll("(?iu)\\b(?:pasado\\s+ma[ñn]ana|hoy|ma[ñn]ana)\\b",", ");
         String people="(?:"+NUMBER+")\\s+(?:pasajeros?|personas?)";
-        String stop="(?=\\s*(?:[,;]|$|\\b(?:(?:para|con|son|somos|ser[ií]an|van|viajan)\\s+"+people+"|"+people+"|por\\s+(?:\\$\\s*)?\\d|(?:el\\s+)?precio|(?:la\\s+)?tarifa|(?:el\\s+)?costo|conductor|chofer|ch[oó]fer|el\\s+d[ií]a)\\b|\\$))";
+        String stop="(?=\\s*(?:[,;]|$|\\b(?:(?:para|con|son|somos|ser[ií]an|van|viajan)\\s+"+people+"|"+people+"|por\\s+(?:\\$\\s*)?\\d|(?:(?:para|por)\\s+)?(?:con|por)\\s+(?:un[ao]?\\s+)?(?:precio|tarifa|costo)|(?:el\\s+)?precio|(?:la\\s+)?tarifa|(?:el\\s+)?costo|conductor|chofer|ch[oó]fer|el\\s+d[ií]a)\\b|\\$))";
         String departure="(?:saliendo|salir|salimos|sale|partiendo|partir|partimos)\\s+(?:desde|del|de)|(?:origen|punto\\s+de\\s+salida)\\s*[: ]\\s*|desde|del|de";
         String direction="(?:hacia|hasta|con\\s+destino\\s+a|rumbo\\s+a|llegando\\s+a|al|a)";
         // The origin cannot cross a comma or another clause boundary.
@@ -43,16 +54,20 @@ final class TripParser {
             found=route.find();
         }
         if(found){
-            String o=cleanPlace(route.group(1)),dest=place(route.group(2));
-            if(!o.isEmpty()&&!dest.isEmpty()&&!plain(o).matches(".*\\b(?:personas?|pasajeros?|dolares?|precio|tarifa)\\b.*")){d.origin=o;d.destination=dest;}
+            String o=cleanPlace(route.group(1)),dest=cleanPlace(route.group(2));
+            // Never convert a verb such as "saliendo" into a location.
+            if(validPlace(o))d.origin=o;
+            if(validPlace(dest))d.destination=dest;
         }
         if(d.origin.isEmpty()){
             String o=group(routeText,"\\b(?:"+departure+")\\s+([^,;]+?)"+stop,1);
-            if(!o.isEmpty())d.origin=cleanPlace(o);
+            o=cleanPlace(o);if(validPlace(o))d.origin=o;
         }
         if(d.destination.isEmpty()){
             String dest=group(routeText,"\\b(?:destino\\s*[: ]\\s*|hacia\\s+|hasta\\s+|rumbo\\s+a\\s+|al\\s+)([^,;]+?)"+stop,1);
-            if(!dest.isEmpty())d.destination=place(dest);
+            dest=cleanPlace(dest);
+            if(!validPlace(dest))dest=cleanPlace(group(routeText,"(?:^|[,;])\\s*(?:(?:saliendo|salir|voy|ir)\\s+)?a\\s+([^,;]+?)"+stop,1));
+            if(validPlace(dest))d.destination=dest;
         }
         String passengers=group(p,"\\b("+NUMBER+")\\s+(?:pasajeros?|personas?)\\b",1);
         int n=number(passengers);if(n>0&&n<=100)d.passengers=Integer.toString(n);

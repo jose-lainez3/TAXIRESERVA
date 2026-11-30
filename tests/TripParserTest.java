@@ -23,6 +23,11 @@ public class TripParserTest {
     eq(h.origin,"El Tunco");eq(h.destination,"aeropuerto");eq(h.date,day.plusDays(1));eq(h.time,LocalTime.of(8,0));eq(h.passengers,"2");eq(h.price,"35");
     TripParser.Draft i=TripParser.parse("Agenda un viaje el 15 de diciembre a las 9 am de El Tunco hacia Los Acantilados son dos personas",day);
     eq(i.origin,"El Tunco");eq(i.destination,"Los Acantilados");eq(i.date,LocalDate.of(2026,12,15));eq(i.time,LocalTime.of(9,0));
+    TripParser.Draft bad=TripParser.parse("mañana a las 9 am saliendo a el aeropuerto con un precio de 35 dólares para dos personas",day);
+    eq(bad.origin,"");eq(bad.destination,"el aeropuerto");eq(bad.price,"35");eq(bad.passengers,"2");
+    TripParser.Draft verbose=TripParser.parse("mañana a las 9 am saliendo de El Tunco a el aeropuerto con un precio de 35 dólares para dos personas",day);
+    eq(verbose.origin,"El Tunco");eq(verbose.destination,"el aeropuerto");
+    eq(TripParser.validPlace("saliendo"),false);eq(TripParser.validPlace("el aeropuerto con un"),false);
     System.out.println("TripParser tests passed");
   }
 }

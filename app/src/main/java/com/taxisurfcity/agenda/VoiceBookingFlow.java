@@ -28,13 +28,13 @@ final class VoiceBookingFlow {
         default:return "Conversación terminada.";
     }}
     private Step next(LocalDateTime now){
-        if(origin.isEmpty())return Step.ORIGIN;if(destination.isEmpty())return Step.DESTINATION;
+        if(!TripParser.validPlace(origin)){origin="";return Step.ORIGIN;}if(!TripParser.validPlace(destination)){destination="";return Step.DESTINATION;}
         if(date==null)return Step.DATE;if(date.isBefore(now.toLocalDate())){date=null;return Step.DATE;}
         if(time==null)return Step.TIME;
         if(!LocalDateTime.of(date,time).isAfter(now)){date=null;time=null;return Step.DATE;}
         if(passengers.isEmpty())return Step.PASSENGERS;return Step.CONFIRM;
     }
-    private static boolean safePlace(String s){return !s.isEmpty()&&s.length()<=200&&!norm(s).matches("si|no|confirmar|cancelar|no se|no lo se|viaje|reserva|agenda|quiero reservar")&&!norm(s).matches(".*\\b(?:pasajeros?|personas?|dolares?|tarifa|precio|hoy|manana|a las|a la)\\b.*");}
+    private static boolean safePlace(String s){return TripParser.validPlace(s)&&!s.isEmpty()&&s.length()<=200&&!norm(s).matches("si|no|confirmar|cancelar|no se|no lo se|viaje|reserva|agenda|quiero reservar")&&!norm(s).matches(".*\\b(?:pasajeros?|personas?|dolares?|tarifa|precio|hoy|manana|a las|a la)\\b.*");}
     private void merge(TripParser.Draft d){
         if(!d.origin.isEmpty())origin=d.origin;if(!d.destination.isEmpty())destination=d.destination;
         if(!d.passengers.isEmpty())passengers=d.passengers;if(!d.price.isEmpty())price=d.price;

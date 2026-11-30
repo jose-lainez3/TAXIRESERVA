@@ -36,6 +36,11 @@ public class VoiceBookingFlowTest {
         check(outOfOrder.step==VoiceBookingFlow.Step.DATE);outOfOrder.accept("mañana",now);check(outOfOrder.step==VoiceBookingFlow.Step.CONFIRM);check(outOfOrder.start().equals(LocalDateTime.of(2026,12,1,8,0)));
         VoiceBookingFlow noDate=new VoiceBookingFlow();noDate.accept("viaje",now);noDate.accept("mañana a las 9 am",now);check(noDate.step==VoiceBookingFlow.Step.ORIGIN);
         noDate.accept("El Tunco al aeropuerto dos personas",now);check(noDate.step==VoiceBookingFlow.Step.CONFIRM);
+        VoiceBookingFlow incomplete=new VoiceBookingFlow();
+        incomplete.accept("mañana a las 9 am saliendo a el aeropuerto con un precio de 35 dólares para dos personas",now);
+        check(incomplete.step==VoiceBookingFlow.Step.ORIGIN);
+        incomplete.accept("El Tunco",now);
+        check(incomplete.step==VoiceBookingFlow.Step.CONFIRM);check(incomplete.destination.equals("el aeropuerto"));
         System.out.println("VoiceBookingFlow tests passed");
     }
 }
