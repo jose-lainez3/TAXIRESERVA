@@ -68,13 +68,16 @@ public class MainActivity extends Activity {
     private boolean remote(Cal c){return c!=null&&c.synced&&c.account!=null&&!c.account.isEmpty()&&c.type!=null&&!c.type.isEmpty()&&!"LOCAL".equalsIgnoreCase(c.type);}
     private android.accounts.Account account(Cal c){return new android.accounts.Account(c.account,c.type);}
     private String syncInfo(Cal c){
-        if(!remote(c))return "Solo dispositivo o sincronización desactivada para este calendario.";
+        if(c==null)return "Selecciona un calendario.";
+        if(!remote(c))return "Calendario local o no marcado para sincronización por el proveedor Android.";
+        String provider="com.google".equals(c.type)?"Calendario de Google configurado para sincronizar.":"Calendario de cuenta configurado para sincronizar.";
         try{
-            if(!ContentResolver.getMasterSyncAutomatically())return "Sincronización general de Android desactivada.";
-            if(ContentResolver.getIsSyncable(account(c),CalendarContract.AUTHORITY)==0)return "Android indica que esta cuenta no sincroniza Calendar.";
-            if(!ContentResolver.getSyncAutomatically(account(c),CalendarContract.AUTHORITY))return "Sincronización automática de esta cuenta desactivada.";
-            return "Sincronización automática habilitada en Android. No confirma la llegada a Google.";
-        }catch(Exception e){return "No se pudo verificar la sincronización de la cuenta. Revisa Ajustes de Android.";}
+            if(!ContentResolver.getMasterSyncAutomatically())return provider+"\nLa sincronización automática general de Android está desactivada.";
+            int syncable=ContentResolver.getIsSyncable(account(c),CalendarContract.AUTHORITY);
+            if(syncable<=0)return provider+"\nAndroid no permite confirmar el estado de sincronización de esta cuenta desde TaxiReserva. No implica que esté desactivada.";
+            if(!ContentResolver.getSyncAutomatically(account(c),CalendarContract.AUTHORITY))return provider+"\nAndroid no confirma la sincronización automática de esta cuenta. Verifica el estado en Google Calendar.";
+            return provider+"\nAndroid informa que la sincronización automática está habilitada. La llegada de eventos a Google no se verifica desde TaxiReserva.";
+        }catch(Exception e){return provider+"\nNo se pudo consultar el estado de sincronización de Android. Puedes verificarlo en Google Calendar.";}
     }
     private boolean requestCalendarSync(Cal c,boolean manual){
         if(!remote(c))return false;
@@ -92,7 +95,7 @@ public class MainActivity extends Activity {
         loadCalendars();Cal c=selectedCalendar();
         if(c==null){chooseCalendar();return;}
         if(!remote(c)){new AlertDialog.Builder(this).setTitle("Conectar calendario de Google").setMessage("Selecciona un calendario de tu cuenta Google con sincronización activa. Los eventos locales anteriores se conservan, pero no se copian automáticamente.").setNegativeButton("Cerrar",null).setPositiveButton("Ajustes de cuenta",(d,w)->openSyncSettings()).show();return;}
-        if(requestCalendarSync(c,true)){toast("Sincronización solicitada para "+c.label+". Espera a que Android reciba los cambios.");calendarHandler.removeCallbacks(reload);calendarHandler.postDelayed(reload,2500);}
+        if(requestCalendarSync(c,true)){toast("Solicitud enviada a Android. Actualizando la agenda local; Google gestiona la sincronización.");calendarHandler.removeCallbacks(reload);calendarHandler.postDelayed(reload,2500);}
         else new AlertDialog.Builder(this).setTitle("No se pudo solicitar sincronización").setMessage("Comprueba que Calendar esté habilitado en la cuenta de Google del celular.").setNegativeButton("Cerrar",null).setPositiveButton("Abrir ajustes",(d,w)->openSyncSettings()).show();
     }
     private void openSyncSettings(){try{startActivity(new Intent(android.provider.Settings.ACTION_SYNC_SETTINGS));}catch(Exception e){try{startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));}catch(Exception ignored){toast("Abre Ajustes de Android > Cuentas.");}}}
@@ -196,7 +199,7 @@ public class MainActivity extends Activity {
         loadCalendars();showCalendarSelector();
     }
     private String calendarKind(Cal c){
-        if("com.google".equals(c.type))return c.synced?"Google Calendar · sincronización habilitada":"Google Calendar · sincronización desactivada";
+        if("com.google".equals(c.type))return c.synced?"Google Calendar · configurado para sincronizar":"Google Calendar · no marcado para sincronizar";
         if(!remote(c))return "Local / no sincronizado · puede ser Xiaomi";
         return "Otra cuenta · "+c.type;
     }
@@ -216,7 +219,7 @@ public class MainActivity extends Activity {
         selected=actual.id;allCalendars=false;prefs.edit().putLong("calendar",selected).putBoolean("allCalendars",false).apply();
         if(calendarScope!=null)calendarScope.setChecked(false);
         calendarStatus();refreshAgenda();boolean requested=requestCalendarSync(actual,true);
-        toast("Calendario seleccionado: "+actual.label+(requested?" · sincronización solicitada":""));
+        toast("Calendario seleccionado: "+actual.label+(requested?" · solicitud enviada a Android":""));
     }
     private void calendarStatus(){
         Cal c=hasPerms()?selectedCalendar():null;
@@ -260,7 +263,7 @@ public class MainActivity extends Activity {
         try(Cursor c=getContentResolver().query(u,new String[]{Events._ID,Events.CALENDAR_ID},null,null,null)){verified=c!=null&&c.moveToFirst()&&c.getLong(0)==eventId&&c.getLong(1)==cal;}catch(Exception ignored){}
         Cal target=null;for(Cal c:choices)if(c.id==cal){target=c;break;}
         boolean requested=requestCalendarSync(target,true);
-        String result=(verified?"Evento registrado en el calendario del celular.":"El proveedor devolvió un evento nuevo, pero no se pudo verificar su lectura. No vuelvas a crearlo sin revisar.")+"\n"+(target==null?"":target.label+"\n")+(!remote(target)?"No se enviará a Google mientras la sincronización esté desactivada.":requested?"Se solicitó sincronización; la confirmación en Google todavía está pendiente.":"No se pudo solicitar sincronización; revisa la cuenta de Android.")+(reminder?"\nRecordatorio de 30 minutos registrado.":"\nNo se pudo agregar el recordatorio.");
+        String result=(verified?"Evento registrado en el calendario del celular.":"El proveedor devolvió un evento nuevo, pero no se pudo verificar su lectura. No vuelvas a crearlo sin revisar.")+"\n"+(target==null?"":target.label+"\n")+(!remote(target)?"El calendario no está marcado para sincronización remota.":requested?"Solicitud enviada a Android; no confirma que Google la haya procesado.":"No se pudo enviar una solicitud de sincronización; comprueba el evento en Google Calendar.")+(reminder?"\nRecordatorio de 30 minutos registrado.":"\nNo se pudo agregar el recordatorio.");
         origin.setText("");destination.setText("");passengers.setText("");price.setText("");driver.setText("");notes.setText("");prompt.setText("");showPage(0);refreshAgenda();
         Event event=new Event();event.id=eventId;event.begin=a;event.end=b;
         new AlertDialog.Builder(this).setTitle(verified?"Reserva guardada":"Revisar reserva").setMessage(result).setNegativeButton("Cerrar",null).setPositiveButton("Ver evento en calendario",(d,w)->openEvent(event)).show();
