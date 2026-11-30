@@ -65,10 +65,13 @@ jobs:
           fi
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk dist/TaxiReserva.apk
+          python3 -c 'import json, os, hashlib; from pathlib import Path; p=Path("dist/TaxiReserva.apk"); Path("dist/update.json").write_text(json.dumps(dict(applicationId="com.taxisurfcity.agenda",versionCode=int(os.environ["APP_VERSION_CODE"]),versionName=os.environ["APP_VERSION_NAME"],sha256=hashlib.sha256(p.read_bytes()).hexdigest())))'
       - uses: actions/upload-artifact@v4
         with:
           name: TaxiReserva
-          path: dist/TaxiReserva.apk
+          path: |
+            dist/TaxiReserva.apk
+            dist/update.json
           if-no-files-found: error
       - if: always()
         run: rm -f "$RUNNER_TEMP/agenda.jks"
@@ -91,5 +94,5 @@ jobs:
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $TAG already exists; leaving its published APK unchanged."
           else
-            gh release create "$TAG" TaxiReserva.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "TaxiReserva $TAG" --generate-notes --latest
+            gh release create "$TAG" TaxiReserva.apk update.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "TaxiReserva $TAG" --generate-notes --latest
           fi
