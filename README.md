@@ -14,7 +14,7 @@ Actions → Android APK → Run workflow. La compilación publica exclusivamente
 En PowerShell copia el base64:
     [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path .\agenda.jks))) | Set-Clipboard
 En Settings → Secrets and variables → Actions configura ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS (agenda), ANDROID_KEY_PASSWORD. Conserva el JKS y sus contraseñas de manera privada. No los compartas ni subas al repositorio.
-El workflow genera el artefacto TaxiReserva, con el archivo TaxiReserva.apk, y verifica la firma y que no sea depurable. Un tag v1.0.0 o posterior publica la release firmada. Usa una etiqueta nueva cada vez y conserva la clave y applicationId com.taxisurfcity.agenda. La app abre la página Releases, requiere sesión GitHub para repositorio privado y confirmación de instalación. No descarga automáticamente.
+El workflow genera el artefacto TaxiReserva, con el archivo TaxiReserva.apk, y verifica la firma y que no sea depurable. Cada compilación exitosa de main (incluida la ejecución manual desde main) publica automáticamente una release firmada v1.0.N, donde N es el número de ejecución. Las etiquetas v* manuales siguen admitidas. No se sobrescriben releases existentes. Conserva la clave y applicationId com.taxisurfcity.agenda. La app abre la página Releases, requiere sesión GitHub para repositorio privado y confirmación de instalación. No descarga automáticamente.
 
 ## API Gemini opcional
 No es necesaria para usar Gemini externo con Calendar. En Cloudflare Workers despliega worker/index.mjs con Wrangler desde worker/:
