@@ -14,7 +14,7 @@ public final class WakeService extends Service {
     static final String OPEN="com.taxisurfcity.agenda.WAKE_OPEN";
     private static final String STOP="com.taxisurfcity.agenda.WAKE_STOP";
     private static final String CHANNEL="wake_listening_v1", ALERT_CHANNEL="wake_detected_v1";
-    private static final int LISTEN_ID=7101, ALERT_ID=7102;
+    private static final int LISTEN_ID=7101, ALERT_ID=7102, ERROR_ID=7105;
     private static boolean running,visible;
     private static String status="Escucha desactivada.";
     private static Consumer<String> observer;
@@ -63,6 +63,7 @@ public final class WakeService extends Service {
         if(notifications.getNotificationChannel(CHANNEL).getImportance()==NotificationManager.IMPORTANCE_NONE||notifications.getNotificationChannel(ALERT_CHANNEL).getImportance()==NotificationManager.IMPORTANCE_NONE){
             finish("Habilita los dos canales de notificación del asistente.");return START_NOT_STICKY;
         }
+        notifications.cancel(ERROR_ID);
         name=WakePhrase.name(getSharedPreferences("agenda",MODE_PRIVATE).getString("assistant_name",WakePhrase.DEFAULT_NAME));
         try{
             if(Build.VERSION.SDK_INT>=29)startForeground(LISTEN_ID,listeningNotification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
@@ -75,7 +76,7 @@ public final class WakeService extends Service {
             if(power==null||!power.isInteractive()||keyguard==null||keyguard.isKeyguardLocked()){finish("Desbloquea la pantalla para activar la escucha.");return START_NOT_STICKY;}
             state("Preparando escucha local…",true);
             listener=new WakeListener(this,new WakeListener.Host(){
-                public void state(String s,boolean active){if(finishing)return;WakeService.state(s,active);if(!active)finish(s);}
+                public void state(String s,boolean active){if(finishing)return;WakeService.state(s,active);if(!active){notifyStopped(s);finish(s);}}
                 public void activated(String command){detected(command);}
             });
             listener.start(name);
@@ -108,6 +109,14 @@ public final class WakeService extends Service {
         boolean canOpen=visible||(getSharedPreferences("agenda",MODE_PRIVATE).getBoolean("wake_auto_open",false)&&Settings.canDrawOverlays(this));
         finish("Frase detectada. Abre el chat para continuar.");
         if(canOpen)try{startActivity(openIntent());}catch(Exception ignored){/* The notification is the fallback. */}
+    }
+    @android.annotation.SuppressLint("MissingPermission")
+    private void notifyStopped(String message){
+        if(visible||!notificationsAvailable(this)||notifications==null)return;
+        notifications.notify(ERROR_ID,new Notification.Builder(this,ALERT_CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("TaxiReserva · Escucha detenida").setContentText(message)
+            .setStyle(new Notification.BigTextStyle().bigText(message)).setAutoCancel(true).setContentIntent(openPending())
+            .setVisibility(Notification.VISIBILITY_PRIVATE).build());
     }
     private void finish(String message){
         if(finishing)return;finishing=true;
