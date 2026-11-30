@@ -17,7 +17,7 @@ test("real Worker runtime: SQLite, Google mock, conflict, account isolation",asy
     pool.intercept({path:p=>p.startsWith(events+"?"),method:"GET"}).reply(200,'{"items":[]}');
     pool.intercept({path:events,method:"POST"}).reply(200,JSON.stringify({id:(account===accounts[0]?"a":"c").repeat(32),reminders:{useDefault:false,overrides:[{method:"popup",minutes:1440},{method:"popup",minutes:120},{method:"popup",minutes:30}]}}));
   }
-  const mf=new Miniflare({modules:true,scriptPath:fileURLToPath(new URL("../src/index.mjs",import.meta.url)),compatibilityDate:"2026-11-30",durableObjects:{BOOKINGS:{className:"BookingCoordinator",useSQLite:true}},fetchMock});
+  const mf=new Miniflare({modules:true,scriptPath:fileURLToPath(new URL("../src/index.mjs",import.meta.url)),compatibilityDate:"2026-08-06",durableObjects:{BOOKINGS:{className:"BookingCoordinator",useSQLite:true}},fetchMock});
   try{
     const health=await mf.dispatchFetch("http://localhost/health");assert.equal(health.status,200,await health.clone().text());assert.equal((await health.json()).storage,"ok");
     const start=Date.now()+86400000;
