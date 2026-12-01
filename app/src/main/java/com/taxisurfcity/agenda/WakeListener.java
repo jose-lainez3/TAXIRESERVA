@@ -16,6 +16,8 @@ final class WakeListener {
     interface Host {void state(String text,boolean active);void activated(String command);}
     private static final String ARCHIVE="vosk-es-0.42.zip",ROOT="vosk-model-small-es-0.42";
     private static final int RATE=16000;
+    private static final java.util.concurrent.atomic.AtomicInteger MIC_USERS=new java.util.concurrent.atomic.AtomicInteger();
+    static boolean microphoneInUse(){return MIC_USERS.get()>0;}
     private final Context context;
     private final Host host;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -65,12 +67,14 @@ final class WakeListener {
     private static void deleteTree(File f){File[] children=f.listFiles();if(children!=null)for(File child:children)deleteTree(child);if(f.exists())f.delete();}
     @android.annotation.SuppressLint("MissingPermission")
     private void run(int g,String name){
-        AudioRecord mic=null;
+        AudioRecord mic=null;boolean claimed=false;
         try{
             File path=modelDirectory(g);if(!valid(g))return;
             try(Model model=new Model(path.getAbsolutePath());Recognizer rec=new Recognizer(model,RATE)){
                 if(!valid(g))return;
                 rec.setMaxAlternatives(3);
+                if(!valid(g))return;
+                MIC_USERS.incrementAndGet();claimed=true;
                 int min=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
                 if(min<=0)throw new IOException("unsupported microphone");
                 mic=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(min,6400));
@@ -100,6 +104,7 @@ final class WakeListener {
         }finally{
             if(mic!=null){try{mic.stop();}catch(Exception ignored){}try{mic.release();}catch(Exception ignored){}}
             if(recording==mic)recording=null;
+            if(claimed)MIC_USERS.decrementAndGet();
         }
     }
     void stop(String message){

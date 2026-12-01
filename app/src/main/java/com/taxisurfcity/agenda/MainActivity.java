@@ -65,6 +65,12 @@ public class MainActivity extends Activity {
     private static final int WAKE_MIC=76;
     private boolean pendingWakePermission=false,wakeSetupShowing=false,launchChatPending=false;
     private final Runnable restoreWake=()->restoreWakeMode();
+    private long lastWakeAttempt=0;
+    private final Runnable wakeWatch=new Runnable(){public void run(){
+        if(!googleForeground||isFinishing()||isDestroyed())return;
+        if(WakeService.enabled(MainActivity.this)&&!WakeService.active()&&SystemClock.elapsedRealtime()-lastWakeAttempt>=15000L)restoreWakeMode();
+        calendarHandler.postDelayed(this,15000L);
+    }};
     private TextView centralStatus;
     private boolean googleBusy=false,googleForeground=false,googleReady=false,googleSaving=false;
     private long googleGeneration=0,googleReadAt=0;
@@ -83,12 +89,12 @@ public class MainActivity extends Activity {
         boolean launch=Intent.ACTION_MAIN.equals(intent.getAction())&&prefs.getBoolean("voice_on_launch",true)&&!WakeService.enabled(this)&&prefs.getBoolean("wake_setup_seen",false);
         if(shortcut||launch){intent.setAction(Intent.ACTION_MAIN);launchChatPending=true;calendarHandler.postDelayed(()->{launchChatPending=false;if(!isFinishing()&&!isDestroyed()&&googleForeground)openVoiceChat();},450);}
     }
-    @Override protected void onDestroy(){googleForeground=false;calendarHandler.removeCallbacks(restoreWake);WakeService.observe(null);if(voiceChat!=null)voiceChat.close();if(voiceSettings!=null)voiceSettings.close();super.onDestroy();}
+    @Override protected void onDestroy(){googleForeground=false;calendarHandler.removeCallbacks(restoreWake);calendarHandler.removeCallbacks(wakeWatch);WakeService.observe(null);if(voiceChat!=null)voiceChat.close();if(voiceSettings!=null)voiceSettings.close();super.onDestroy();}
     private void openVoiceChat(){openVoiceChat("");}
     private void openVoiceChat(String initialRequest){
         if(voiceSettings!=null)return;
-        WakeService.stop(this);
-        if(voiceChat!=null&&voiceChat.active())return;
+        if(voiceChat!=null&&voiceChat.active()){voiceChat.rearm();return;}
+        calendarHandler.removeCallbacks(restoreWake);WakeService.stop(this);
         voiceChat=new VoiceBookingDialog(this,new VoiceBookingDialog.Host(){public void submit(VoiceBookingDialog chat,VoiceBookingFlow flow){submitVoiceBooking(chat,flow);}public void query(VoiceBookingDialog chat,AgendaAssistant.Query q,String text){queryAssistant(chat,q,text);}},assistantName(),initialRequest,()->{voiceChat=null;calendarHandler.removeCallbacks(restoreWake);calendarHandler.postDelayed(restoreWake,700);});
     }
     private void openVoiceSettings(){
@@ -118,6 +124,12 @@ public class MainActivity extends Activity {
             if(!WakeService.active())startWakeService();
         }else if(!prefs.getBoolean("wake_setup_seen",false))showWakeSetup();
     }
+    private void restartWake(){
+        if(voiceChat!=null&&voiceChat.active()){voiceChat.rearm();return;}
+        if(!WakeService.enabled(this)){showWakeSetup();return;}
+        WakeService.stop(this);calendarHandler.removeCallbacks(restoreWake);lastWakeAttempt=0;
+        updateWakeState("Reiniciando el micrófono…");calendarHandler.postDelayed(restoreWake,1200);
+    }
     private void toggleWake(){
         if(WakeService.enabled(this)){WakeService.setEnabled(this,false);WakeService.stop(this);updateWakeState("Activación automática desactivada.");return;}
         if(voiceChat!=null&&voiceChat.active()){toast("Cierra la conversación antes de activar la escucha.");return;}
@@ -144,7 +156,8 @@ public class MainActivity extends Activity {
         else startWakeService();
     }
     private void startWakeService(){
-        if(!WakeService.enabled(this)||WakeService.active()||!googleForeground||isFinishing()||isDestroyed()||(voiceChat!=null&&voiceChat.active()))return;
+        if(!WakeService.enabled(this)||WakeService.active()||!googleForeground||isFinishing()||isDestroyed()||voiceSettings!=null||launchChatPending||(voiceChat!=null&&voiceChat.active()))return;
+        lastWakeAttempt=SystemClock.elapsedRealtime();
         if(!WakeService.notificationsAvailable(this)){updateWakeState("Habilita las notificaciones de TaxiReserva para utilizar la escucha.");return;}
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){updateWakeState("Permiso de micrófono no concedido.");return;}
         try{startForegroundService(new Intent(this,WakeService.class));updateWakeState("Preparando escucha local…");}catch(Exception e){updateWakeState("Android no permitió iniciar el servicio.");}
@@ -261,8 +274,8 @@ public class MainActivity extends Activity {
             public void ok(JSONObject j){googleSaving=false;prefs.edit().remove(key).apply();if(gen!=googleGeneration){chat.finish("La reserva fue confirmada, pero cambió la cuenta activa. Revisa Google Calendar.");return;}chat.finish("Reserva confirmada. "+conflictTitle(title)+". "+stamp(a)+" a "+stamp(b)+". Se ha guardado en Google Calendar. "+GoogleCalendar.reminderMessage(j));refreshGoogle(false);}
         });
     }
-    @Override protected void onResume(){ super.onResume(); googleForeground=true;WakeService.observe(this::updateWakeState);calendarHandler.removeCallbacks(restoreWake);calendarHandler.postDelayed(restoreWake,1100);if(voiceChat!=null)voiceChat.resumed();if(status!=null&&hasPerms()&&!google.enabled()){loadCalendars();observeCalendar();requestCalendarSync(selectedCalendar(),false);} if(google.enabled()){refreshGoogle(false);calendarHandler.removeCallbacks(googleTick);calendarHandler.postDelayed(googleTick,10000);} if(updates!=null)updates.resume(); }
-    @Override protected void onPause(){googleForeground=false;calendarHandler.removeCallbacks(restoreWake);WakeService.observe(null);if(voiceChat!=null)voiceChat.paused();calendarHandler.removeCallbacks(googleTick);if(updates!=null)updates.pause();calendarHandler.removeCallbacks(reload);calendarHandler.removeCallbacks(calendarTick);if(observing){getContentResolver().unregisterContentObserver(calendarObserver);observing=false;}super.onPause();}
+    @Override protected void onResume(){ super.onResume(); googleForeground=true;WakeService.observe(this::updateWakeState);calendarHandler.removeCallbacks(restoreWake);calendarHandler.postDelayed(restoreWake,1100);calendarHandler.removeCallbacks(wakeWatch);calendarHandler.postDelayed(wakeWatch,15000L);if(voiceChat!=null)voiceChat.resumed();if(status!=null&&hasPerms()&&!google.enabled()){loadCalendars();observeCalendar();requestCalendarSync(selectedCalendar(),false);} if(google.enabled()){refreshGoogle(false);calendarHandler.removeCallbacks(googleTick);calendarHandler.postDelayed(googleTick,10000);} if(updates!=null)updates.resume(); }
+    @Override protected void onPause(){googleForeground=false;calendarHandler.removeCallbacks(restoreWake);calendarHandler.removeCallbacks(wakeWatch);WakeService.observe(null);if(voiceChat!=null)voiceChat.paused();calendarHandler.removeCallbacks(googleTick);if(updates!=null)updates.pause();calendarHandler.removeCallbacks(reload);calendarHandler.removeCallbacks(calendarTick);if(observing){getContentResolver().unregisterContentObserver(calendarObserver);observing=false;}super.onPause();}
     private void observeCalendar(){if(!hasPerms()||observing)return;try{getContentResolver().registerContentObserver(Events.CONTENT_URI,true,calendarObserver);getContentResolver().registerContentObserver(CalendarContract.CONTENT_URI,true,calendarObserver);observing=true;}catch(Exception e){getContentResolver().unregisterContentObserver(calendarObserver);}calendarHandler.removeCallbacks(calendarTick);calendarHandler.postDelayed(calendarTick,30000);}
     private Cal selectedCalendar(){for(Cal c:choices)if(c.id==selected)return c;return null;}
     private boolean remote(Cal c){return c!=null&&c.synced&&c.account!=null&&!c.account.isEmpty()&&c.type!=null&&!c.type.isEmpty()&&!"LOCAL".equalsIgnoreCase(c.type);}
@@ -332,7 +345,7 @@ public class MainActivity extends Activity {
         metric(metrics,countToday,"Viajes");metric(metrics,countPending,"Pendientes");metric(metrics,incomeToday,"Ingresos previstos");add(summary,metrics);add(body,summary);
         LinearLayout hero=vertical();hero.setGravity(android.view.Gravity.CENTER_HORIZONTAL);hero.setBackground(bg(CARD,18));hero.setPadding(dp(13),dp(16),dp(13),dp(12));hero.addView(symbol("gemini",GOLD,78));space(hero,8);
         TextView title=text("Asistente Gemini",17,INK,true);center(title);add(hero,title);TextView subtitle=text("¿Qué viaje quieres agendar?",14,MUTED,false);center(subtitle);add(hero,subtitle);
-        LinearLayout speak=horizontal();speak.setGravity(android.view.Gravity.CENTER);speak.setBackground(bg(GOLD,28));speak.setMinimumHeight(dp(52));speak.addView(symbol("mic",BG,20));TextView speakText=text("Hablar con el asistente",16,BG,true);speakText.setPadding(dp(8),0,0,0);speak.addView(speakText);speak.setContentDescription("Hablar con el asistente de reservas");speak.setOnClickListener(v->openVoiceChat());add(hero,speak);wakeHomeStatus=text(wakeIdle(),12,MUTED,false);add(hero,wakeHomeStatus);add(hero,button("Activar / desactivar asistente permanente",BG,INK,this::toggleWake));add(hero,button("Abrir Gemini del celular",BG,INK,this::openAssistant));add(body,hero);
+        LinearLayout speak=horizontal();speak.setGravity(android.view.Gravity.CENTER);speak.setBackground(bg(GOLD,28));speak.setMinimumHeight(dp(52));speak.addView(symbol("mic",BG,20));TextView speakText=text("Hablar con el asistente",16,BG,true);speakText.setPadding(dp(8),0,0,0);speak.addView(speakText);speak.setContentDescription("Hablar con el asistente de reservas");speak.setOnClickListener(v->openVoiceChat());add(hero,speak);wakeHomeStatus=text(wakeIdle(),12,MUTED,false);add(hero,wakeHomeStatus);add(hero,button("Activar / desactivar asistente permanente",BG,INK,this::toggleWake));add(hero,button("Reiniciar escucha de voz",BG,INK,this::restartWake));add(hero,button("Abrir Gemini del celular",BG,INK,this::openAssistant));add(body,hero);
         LinearLayout upcomingHeader=horizontal();TextView upcomingTitle=text("Próximos viajes",17,INK,true);weight(upcomingHeader,upcomingTitle);labelLink(upcomingHeader,"Ver agenda",()->showPage(1));add(body,upcomingHeader);homeAgenda=vertical();add(body,homeAgenda);
         body=pages[1];add(body,text("Agenda",24,INK,true));add(body,text("Eventos de los próximos 30 días. Puedes mostrar todos los calendarios visibles o solo el seleccionado.",14,MUTED,false));agendaCalendar=calendarShortcut("Calendario seleccionado");calendarScope=new Switch(this);calendarScope.setText("Mostrar todos los calendarios visibles");calendarScope.setTextColor(INK);calendarScope.setChecked(allCalendars);calendarScope.setOnCheckedChangeListener((v,checked)->{allCalendars=checked;prefs.edit().putBoolean("allCalendars",checked).apply();calendarStatus();refreshAgenda();});add(body,calendarScope);add(body,button("Sincronizar calendario",GOLD,BG,this::syncCalendar));add(body,button("Abrir calendario del celular",GREEN,INK,this::openPhoneCalendar));syncState=text("Sin lectura reciente",12,MUTED,false);add(body,syncState);agenda=vertical();add(body,agenda);
         body=pages[2];add(body,text("Asistente Gemini",24,INK,true));

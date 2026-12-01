@@ -49,7 +49,9 @@ final class VoiceBookingDialog {
     private Voice defaultSpanishVoice;
     private boolean ready=false,closed=false,listening=false,autoPending=false,foreground=true,external=false,permissionPending=false,permissionDenied=false;
     private SpeechRecognizer recognizer;
-    private int listenGeneration=0,silentRetries=0;
+    private int listenGeneration=0,silentRetries=0,busyRetries=0;
+    private boolean resumeListening=false;
+    private long lastVoiceActivity=0;
     private String deferredAnswer=null;
     private final TextView voiceState;
     private int generation=0;
@@ -66,7 +68,7 @@ final class VoiceBookingDialog {
         scroll=new ScrollView(a);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);messages=new LinearLayout(a);messages.setOrientation(LinearLayout.VERTICAL);scroll.addView(messages);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout panel=new LinearLayout(a);panel.setOrientation(LinearLayout.VERTICAL);panel.setGravity(Gravity.CENTER_HORIZONTAL);panel.setPadding(dp(4),dp(8),dp(4),dp(12));root.addView(panel,new LinearLayout.LayoutParams(-1,-2));
         wave=new VoiceWave(a);panel.addView(wave,new LinearLayout.LayoutParams(dp(210),dp(70)));
-        mic=new VoiceOrb(a);mic.setContentDescription("Activar micrófono");mic.setOnClickListener(v->{silentRetries=0;permissionDenied=false;listen();});LinearLayout.LayoutParams orbParams=new LinearLayout.LayoutParams(dp(66),dp(66));orbParams.topMargin=dp(4);panel.addView(mic,orbParams);
+        mic=new VoiceOrb(a);mic.setContentDescription("Activar micrófono");mic.setOnClickListener(v->rearm());LinearLayout.LayoutParams orbParams=new LinearLayout.LayoutParams(dp(66),dp(66));orbParams.topMargin=dp(4);panel.addView(mic,orbParams);
         voiceState=label("Preparando conversación…",16,0xffedc16b);voiceState.setGravity(Gravity.CENTER);voiceState.setTypeface(null,Typeface.BOLD);LinearLayout.LayoutParams statusParams=new LinearLayout.LayoutParams(-1,-2);statusParams.topMargin=dp(10);panel.addView(voiceState,statusParams);
         voiceHint=label("No necesitas pulsar ningún botón.",13,0xffb8cec5);voiceHint.setGravity(Gravity.CENTER);LinearLayout.LayoutParams hintParams=new LinearLayout.LayoutParams(-1,-2);hintParams.topMargin=dp(5);panel.addView(voiceHint,hintParams);
         LinearLayout controls=new LinearLayout(a);controls.setGravity(Gravity.CENTER_VERTICAL);
@@ -215,8 +217,10 @@ final class VoiceBookingDialog {
         handler.postDelayed(()->{if(turn==generation&&canListen())listen();},delay);
     }
     private void ask(String s,boolean follow){bubble(s,false);speak(s,follow);}
+    void rearm(){if(!canListen()||permissionPending||external)return;silentRetries=0;busyRetries=0;permissionDenied=false;autoPending=false;generation++;stopNative();if(tts!=null)tts.stop();scheduleListen(650);}
     private void listen(){
         if(!canListen()||listening||external||permissionPending)return;
+        if(WakeListener.microphoneInUse()){state("Liberando micrófono de activación…");if(busyRetries++<12)scheduleListen(500);else state("Micrófono ocupado. Pulsa el micrófono para reintentar.");return;}
         if(tts!=null&&tts.isSpeaking()){scheduleListen(500);return;}
         autoPending=false;pendingSpeech="";generation++;
         if(activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
@@ -229,12 +233,12 @@ final class VoiceBookingDialog {
         try{
             recognizer=SpeechRecognizer.createSpeechRecognizer(activity);
             recognizer.setRecognitionListener(new RecognitionListener(){
-                public void onReadyForSpeech(Bundle params){if(attempt==listenGeneration)state("Escuchando… habla ahora");}
-                public void onBeginningOfSpeech(){if(attempt==listenGeneration)state("Escuchando tu respuesta…");}
+                public void onReadyForSpeech(Bundle params){if(attempt==listenGeneration){busyRetries=0;lastVoiceActivity=SystemClock.elapsedRealtime();state("Escuchando… habla ahora");}}
+                public void onBeginningOfSpeech(){if(attempt==listenGeneration){lastVoiceActivity=SystemClock.elapsedRealtime();state("Escuchando tu respuesta…");}}
                 public void onRmsChanged(float rms){if(attempt==listenGeneration){wave.level=Math.max(0f,Math.min(1f,(rms+2f)/12f));}}
                 public void onBufferReceived(byte[] buffer){}
                 public void onEndOfSpeech(){if(attempt==listenGeneration)state("Interpretando respuesta…");}
-                public void onPartialResults(Bundle results){if(attempt==listenGeneration)state("Escuchando… puedes continuar hablando");}
+                public void onPartialResults(Bundle results){if(attempt==listenGeneration){lastVoiceActivity=SystemClock.elapsedRealtime();state("Escuchando… puedes continuar hablando");}}
                 public void onEvent(int eventType,Bundle params){}
                 public void onResults(Bundle results){
                     if(attempt!=listenGeneration||!active())return;
@@ -246,8 +250,13 @@ final class VoiceBookingDialog {
                 public void onError(int error){if(attempt!=listenGeneration||!active())return;stopNative();recognitionError(error);}
             });
             Intent i=recognitionIntent();
-            listening=true;state("Activando micrófono…");recognizer.startListening(i);
+            listening=true;lastVoiceActivity=SystemClock.elapsedRealtime();state("Activando micrófono…");recognizer.startListening(i);handler.postDelayed(()->watchRecognition(attempt),25000L);
         }catch(Exception e){stopNative();externalListen();}
+    }
+    private void watchRecognition(int attempt){
+        if(attempt!=listenGeneration||!listening||!canListen())return;
+        if(SystemClock.elapsedRealtime()-lastVoiceActivity<25000L){handler.postDelayed(()->watchRecognition(attempt),10000L);return;}
+        stopNative();recognitionError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT);
     }
     private Intent recognitionIntent(){
         Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
@@ -262,9 +271,13 @@ final class VoiceBookingDialog {
     }
     private void recognitionError(int code){
         if(!canListen())return;
-        if(code==SpeechRecognizer.ERROR_NO_MATCH||code==SpeechRecognizer.ERROR_SPEECH_TIMEOUT||code==SpeechRecognizer.ERROR_RECOGNIZER_BUSY){
-            if(silentRetries++<2){state("Volviendo a escuchar…");scheduleListen(750);return;}
-            state("No escuché una respuesta. Pulsa Hablar o escribe.");return;
+        if(code==SpeechRecognizer.ERROR_RECOGNIZER_BUSY||code==SpeechRecognizer.ERROR_AUDIO||code==SpeechRecognizer.ERROR_CLIENT){
+            if(busyRetries++<4){state("Recuperando el micrófono…");scheduleListen(1000L*busyRetries);return;}
+            state("No se pudo recuperar el micrófono. Pulsa Hablar o escribe.");return;
+        }
+        if(code==SpeechRecognizer.ERROR_NO_MATCH||code==SpeechRecognizer.ERROR_SPEECH_TIMEOUT){
+            // Continue only while the visible chat is open, with a pause after repeated silence.
+            silentRetries=Math.min(silentRetries+1,8);state("Volviendo a escuchar…");scheduleListen(silentRetries<=2?750:3000);return;
         }
         if(code==SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS){permissionDenied=true;state("Micrófono no autorizado. Revisa los permisos o escribe.");return;}
         // Fall back to the installed Android dictation UI if native recognition is unsupported.
@@ -290,10 +303,10 @@ final class VoiceBookingDialog {
     void resumed(){
         if(!active())return;foreground=true;
         if(deferredAnswer!=null){String s=deferredAnswer;deferredAnswer=null;answer(s);}
-        else if(autoPending&&!permissionPending&&!external){autoPending=false;scheduleListen(450);}
+        else if((autoPending||resumeListening)&&!permissionPending&&!external){autoPending=false;resumeListening=false;silentRetries=0;busyRetries=0;if(canListen())scheduleListen(750);}
     }
     void paused(){
-        foreground=false;if(external||permissionPending)return;
+        resumeListening=canListen()&&!external&&!permissionPending;foreground=false;if(external||permissionPending)return;
         autoPending=false;generation++;stopNative();if(tts!=null)tts.stop();state("Conversación pausada · pulsa Hablar para continuar");
     }
     private void answer(String s){

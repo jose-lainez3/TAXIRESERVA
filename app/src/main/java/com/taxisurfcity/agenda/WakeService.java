@@ -91,7 +91,9 @@ public final class WakeService extends Service {
     }
     @Override public int onStartCommand(Intent i,int flags,int id){
         if(i==null||STOP.equals(i.getAction())){if(i!=null){setEnabled(this,false);pending=null;pendingUntil=0;}finish("Escucha desactivada.");return START_NOT_STICKY;}
-        if(running||finishing)return START_NOT_STICKY;
+        if(finishing)return START_NOT_STICKY;
+        if(listener!=null&&listener.active())return START_NOT_STICKY;
+        if(pausedForLock){if(!locked()||listenLocked(this))resumeListener();return START_NOT_STICKY;}
         if(!enabled(this)||!supported(this)||checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED||!notificationsAvailable(this)){
             finish("Se requieren reconocimiento local, micrófono y notificaciones.");return START_NOT_STICKY;
         }

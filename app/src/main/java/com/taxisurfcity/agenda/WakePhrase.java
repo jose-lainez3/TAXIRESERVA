@@ -35,7 +35,7 @@ final class WakePhrase {
             // Spanish dictation commonly separates TaxiReserva.
             if(token.equals("taxireserva")&&actual.equals("taxi")){
                 if(!m.find()||!Arrays.asList("reserva","reservas").contains(normalized(m.group())))return null;
-            }else if(!actual.equals(token)&&!(token.equals("taxireserva")&&actual.equals("taxireservas")))return null;
+            }else if(!actual.equals(token)&&!(token.equals("taxireserva")&&actual.equals("taxireservas"))&&!(token.equals("jarvis")&&Arrays.asList("yarvis","yárvis","jarbis","yarbis","harvis","javis").contains(actual)))return null;
             end=m.end();
         }
         return spoken.substring(end).replaceFirst("^[\\s,;:.¡!¿?\\-]+","").trim();

@@ -17,6 +17,9 @@ public class WakePhraseTest {
         eq(WakePhrase.firstCommand(java.util.Arrays.asList("oye taxi","oye taxi reserva agenda mañana"),"TaxiReserva"),"agenda mañana");
         eq(WakePhrase.firstCommand(java.util.Arrays.asList("no digas hey taxi reserva","otra cosa"),"TaxiReserva"),null);
         eq(WakePhrase.command("Oye TaxiReserva, desde el Tunco al aeropuerto","TaxiReserva"),"desde el Tunco al aeropuerto");
+        eq(WakePhrase.command("Oye yarvis qué viajes tengo","JARVIS"),"qué viajes tengo");
+        eq(WakePhrase.command("Hey jarbis","JARVIS"),"");
+        eq(WakePhrase.command("oye yarvis","TaxiReserva"),null);
         System.out.println("WakePhrase tests passed");
     }
 }
