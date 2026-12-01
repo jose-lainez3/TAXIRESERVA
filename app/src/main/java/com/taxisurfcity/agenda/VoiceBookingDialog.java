@@ -16,6 +16,7 @@ import android.speech.SpeechRecognizer;
 import android.content.pm.PackageManager;
 import android.Manifest;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.Voice;
 import android.speech.tts.UtteranceProgressListener;
 import android.view.*;
 import android.widget.*;
@@ -44,6 +45,8 @@ final class VoiceBookingDialog {
     private final VoiceWave wave;
     private final TextView voiceHint;
     private TextToSpeech tts;
+    private boolean choosingVoice=false;
+    private Voice defaultSpanishVoice;
     private boolean ready=false,closed=false,listening=false,autoPending=false,foreground=true,external=false,permissionPending=false,permissionDenied=false;
     private SpeechRecognizer recognizer;
     private int listenGeneration=0,silentRetries=0;
@@ -57,7 +60,9 @@ final class VoiceBookingDialog {
         LinearLayout heading=new LinearLayout(a);heading.setGravity(Gravity.CENTER_VERTICAL);
         TextView title=label(assistantName+" · Asistente de voz",22,0xffedc16b);title.setTypeface(null,Typeface.BOLD);heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         Button close=new Button(a);close.setText("Cerrar");close.setAllCaps(false);close.setTextColor(0xffedc16b);close.setBackground(makeBg(0xff243e35,16));close.setOnClickListener(v->dialog.dismiss());heading.addView(close);root.addView(heading);
-        TextView subtitle=label("Asistente personal · en línea cuando lo necesites",13,0xffb8cec5);root.addView(subtitle);
+        LinearLayout voiceRow=new LinearLayout(a);voiceRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView subtitle=label("Asistente personal · en línea cuando lo necesites",13,0xffb8cec5);voiceRow.addView(subtitle,new LinearLayout.LayoutParams(0,-2,1));
+        Button voiceButton=new Button(a);voiceButton.setText("Voz");voiceButton.setAllCaps(false);voiceButton.setTextColor(0xffedc16b);voiceButton.setBackground(makeBg(0xff243e35,16));voiceButton.setOnClickListener(v->chooseVoice());voiceRow.addView(voiceButton,new LinearLayout.LayoutParams(dp(64),dp(40)));root.addView(voiceRow);
         scroll=new ScrollView(a);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);messages=new LinearLayout(a);messages.setOrientation(LinearLayout.VERTICAL);scroll.addView(messages);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout panel=new LinearLayout(a);panel.setOrientation(LinearLayout.VERTICAL);panel.setGravity(Gravity.CENTER_HORIZONTAL);panel.setPadding(dp(4),dp(8),dp(4),dp(12));root.addView(panel,new LinearLayout.LayoutParams(-1,-2));
         wave=new VoiceWave(a);panel.addView(wave,new LinearLayout.LayoutParams(dp(210),dp(70)));
@@ -77,7 +82,7 @@ final class VoiceBookingDialog {
             if(status==TextToSpeech.SUCCESS){
                 int lang=tts.setLanguage(new Locale("es","SV"));if(lang<0)lang=tts.setLanguage(new Locale("es","ES"));ready=lang>=0;
                 if(ready){
-                    tts.setSpeechRate(0.93f);tts.setPitch(1.0f);
+                    defaultSpanishVoice=tts.getVoice();applyVoiceProfile();
                     tts.setOnUtteranceProgressListener(new UtteranceProgressListener(){
                         @Override public void onStart(String id){}
                         @Override public void onDone(String id){handler.post(()->speechEnded(id));}
@@ -99,7 +104,50 @@ final class VoiceBookingDialog {
         TextView t=label(text,16,Color.WHITE);t.setPadding(dp(13),dp(10),dp(13),dp(10));GradientDrawable bg=new GradientDrawable();bg.setColor(user?0xff3f6555:0xff243e35);bg.setCornerRadius(dp(14));t.setBackground(bg);
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,-2);p.gravity=user?Gravity.END:Gravity.START;if(!user)p.width=-1;p.setMargins(0,dp(8),0,0);t.setMaxWidth(Math.max(dp(180),activity.getResources().getDisplayMetrics().widthPixels-dp(72)));messages.addView(t,p);scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
     }
-    private boolean canListen(){return !querying&&active()&&foreground&&!activity.isFinishing()&&!activity.isDestroyed()&&flow.step!=VoiceBookingFlow.Step.SAVING&&flow.step!=VoiceBookingFlow.Step.FINISHED;}
+    private android.content.SharedPreferences voicePreferences(){return activity.getSharedPreferences("voice_style",Context.MODE_PRIVATE);}
+    private List<Voice> spanishVoices(){
+        List<Voice> list=new ArrayList<>();
+        if(tts==null)return list;
+        Set<Voice> voices=tts.getVoices();
+        if(voices!=null)for(Voice v:voices)if(v!=null&&"es".equals(v.getLocale().getLanguage())&&(v.getFeatures()==null||!v.getFeatures().contains("notInstalled")))list.add(v);
+        list.sort(Comparator.comparingInt((Voice v)->v.isNetworkConnectionRequired()?1:0).thenComparing(Comparator.comparingInt(Voice::getQuality).reversed()).thenComparing(v->v.getLocale().toLanguageTag()).thenComparing(Voice::getName));
+        return list;
+    }
+    private void applyVoiceProfile(){
+        if(tts==null)return;
+        String selected=voicePreferences().getString("voice_name","");
+        if(defaultSpanishVoice!=null)tts.setVoice(defaultSpanishVoice);
+        if(!selected.isEmpty())for(Voice v:spanishVoices())if(selected.equals(v.getName())){tts.setVoice(v);break;}
+        boolean cinematic=voicePreferences().getBoolean("cinematic",true);
+        tts.setPitch(cinematic?0.82f:1.0f);tts.setSpeechRate(cinematic?0.90f:0.93f);
+    }
+    private void chooseVoice(){
+        if(!active()||!ready||tts==null){Toast.makeText(activity,"El motor de voz todavía no está disponible.",Toast.LENGTH_SHORT).show();return;}
+        if(querying||external||permissionPending||flow.step==VoiceBookingFlow.Step.SAVING||choosingVoice)return;
+        choosingVoice=true;autoPending=false;generation++;stopNative();tts.stop();state("Seleccionando voz…");
+        android.content.SharedPreferences prefs=voicePreferences();
+        List<Voice> voices=spanishVoices();
+        ArrayList<String> names=new ArrayList<>(),ids=new ArrayList<>();
+        names.add("Voz predeterminada de Android");ids.add("");
+        int selected=0;String current=prefs.getString("voice_name","");
+        for(Voice v:voices){
+            String country=v.getLocale().getDisplayCountry(new Locale("es"));if(country.isEmpty())country="Español";
+            names.add(country+" · "+v.getName()+(v.isNetworkConnectionRequired()?" · requiere internet":" · local"));ids.add(v.getName());
+            if(current.equals(v.getName()))selected=ids.size()-1;
+        }
+        LinearLayout content=new LinearLayout(activity);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(18),dp(8),dp(18),dp(8));
+        TextView description=label("Perfil cinematográfico inspirado en un asistente futurista. El timbre depende de la voz instalada; escucha las opciones para elegir una voz masculina si está disponible.",14,0xffb8cec5);content.addView(description);
+        Switch style=new Switch(activity);style.setText("Estilo JARVIS: grave y pausado");style.setChecked(prefs.getBoolean("cinematic",true));content.addView(style);
+        Spinner selector=new Spinner(activity);ArrayAdapter<String> adapter=new ArrayAdapter<>(activity,android.R.layout.simple_spinner_item,names);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);selector.setAdapter(adapter);selector.setSelection(selected);content.addView(selector);
+        final boolean[] preview={false};
+        AlertDialog picker=new AlertDialog.Builder(activity).setTitle("Voz del asistente").setView(content).setNegativeButton("Cancelar",null).setPositiveButton("Guardar y escuchar",(x,w)->{
+            int i=selector.getSelectedItemPosition();if(i<0||i>=ids.size())i=0;
+            prefs.edit().putString("voice_name",ids.get(i)).putBoolean("cinematic",style.isChecked()).apply();applyVoiceProfile();preview[0]=true;
+        }).create();
+        picker.setOnDismissListener(x->{choosingVoice=false;if(!active()||!foreground)return;if(preview[0])speak("A su disposición. Estoy listo para consultar su agenda y gestionar sus reservas.",canListen());else if(canListen())scheduleListen(450);});
+        picker.show();
+    }
+    private boolean canListen(){return !choosingVoice&&!querying&&active()&&foreground&&!activity.isFinishing()&&!activity.isDestroyed()&&flow.step!=VoiceBookingFlow.Step.SAVING&&flow.step!=VoiceBookingFlow.Step.FINISHED;}
     private void state(String text){
         if(closed)return;voiceState.setText(text);
         boolean hearing=text.startsWith("Escuchando")||text.startsWith("Activando")||text.startsWith("Volviendo");
