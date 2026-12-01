@@ -24,12 +24,15 @@ import java.util.*;
 
 final class VoiceBookingDialog {
     static final int REQUEST_CODE=74, MICROPHONE_PERMISSION=75;
-    interface Host {void submit(VoiceBookingDialog chat,VoiceBookingFlow flow);}
+    interface Host {void submit(VoiceBookingDialog chat,VoiceBookingFlow flow);void query(VoiceBookingDialog chat,AgendaAssistant.Query query,String text); }
     private final Activity activity;
     private final Host host;
     private final ZoneId zone=ZoneId.of("America/El_Salvador");
     private final Handler handler=new Handler(Looper.getMainLooper());
-    private final VoiceBookingFlow flow=new VoiceBookingFlow();
+    private VoiceBookingFlow flow=new VoiceBookingFlow();
+    private AgendaAssistant.Query previousQuery;
+    private boolean querying=false;
+    private final String assistantName;
     private final Dialog dialog;
     private final LinearLayout messages;
     private final ScrollView scroll;
@@ -47,12 +50,12 @@ final class VoiceBookingDialog {
     private int generation=0;
     private String pendingSpeech="";
     VoiceBookingDialog(Activity a,Host h,String assistantName,String initialRequest,Runnable onClosed){
-        activity=a;host=h;dialog=new Dialog(a);
+        activity=a;host=h;this.assistantName=assistantName;dialog=new Dialog(a);
         LinearLayout root=new LinearLayout(a);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(16),dp(18),dp(12));root.setBackgroundColor(0xff10241f);
         LinearLayout heading=new LinearLayout(a);heading.setGravity(Gravity.CENTER_VERTICAL);
         TextView title=label(assistantName+" · Asistente de voz",22,0xffedc16b);title.setTypeface(null,Typeface.BOLD);heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         Button close=new Button(a);close.setText("Cerrar");close.setAllCaps(false);close.setTextColor(0xffedc16b);close.setBackground(makeBg(0xff243e35,16));close.setOnClickListener(v->dialog.dismiss());heading.addView(close);root.addView(heading);
-        TextView subtitle=label("TaxiReserva · confirma antes de agendar",13,0xffb8cec5);root.addView(subtitle);
+        TextView subtitle=label("TaxiReserva · consultas y reservas",13,0xffb8cec5);root.addView(subtitle);
         scroll=new ScrollView(a);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);messages=new LinearLayout(a);messages.setOrientation(LinearLayout.VERTICAL);scroll.addView(messages);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout panel=new LinearLayout(a);panel.setOrientation(LinearLayout.VERTICAL);panel.setGravity(Gravity.CENTER_HORIZONTAL);panel.setPadding(dp(4),dp(8),dp(4),dp(12));root.addView(panel,new LinearLayout.LayoutParams(-1,-2));
         wave=new VoiceWave(a);panel.addView(wave,new LinearLayout.LayoutParams(dp(210),dp(70)));
@@ -64,12 +67,9 @@ final class VoiceBookingDialog {
         send=new Button(a);send.setText("Enviar");send.setAllCaps(false);send.setTextColor(0xffedc16b);send.setBackground(makeBg(0xff243e35,16));send.setOnClickListener(v->{String s=input.getText().toString().trim();if(!s.isEmpty()){input.setText("");stopNative();answer(s);}});LinearLayout.LayoutParams sendParams=new LinearLayout.LayoutParams(dp(80),dp(44));sendParams.leftMargin=dp(8);controls.addView(send,sendParams);root.addView(controls);
         dialog.setContentView(root);dialog.setOnDismissListener(d->{shutdown();onClosed.run();});dialog.show();
         Window w=dialog.getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setLayout(-1,-1);w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);}
-        String welcome;
-        if(initialRequest!=null&&!initialRequest.trim().isEmpty()){
-            bubble(initialRequest,true);flow.accept(initialRequest,LocalDateTime.now(zone));welcome=flow.prompt();
-        }else welcome="Hola, soy "+assistantName+". "+flow.prompt();
-        if(flow.step==VoiceBookingFlow.Step.FINISHED){welcome="Conversación cancelada.";mic.setEnabled(false);send.setEnabled(false);}
-        bubble(welcome,false);pendingSpeech=welcome;autoPending=flow.step!=VoiceBookingFlow.Step.FINISHED;
+        boolean initial=initialRequest!=null&&!initialRequest.trim().isEmpty();
+        String welcome="Hola, soy "+assistantName+". Puedes preguntarme por tus viajes, horarios o tarifas, o pedir una reserva.";
+        if(!initial){bubble(welcome,false);pendingSpeech=welcome;autoPending=true;}
         tts=new TextToSpeech(a,status->handler.post(()->{
             if(closed||tts==null)return;
             if(status==TextToSpeech.SUCCESS){
@@ -86,6 +86,7 @@ final class VoiceBookingDialog {
             if(!ready&&autoPending){autoPending=false;listen();}
         }));
         handler.postDelayed(()->{if(!closed&&!ready&&autoPending){autoPending=false;listen();}},3500);
+        if(initial)handler.post(()->answer(initialRequest));
     }
     boolean active(){return !closed&&dialog.isShowing();}
     void close(){if(dialog.isShowing())dialog.dismiss();else shutdown();}
@@ -95,13 +96,13 @@ final class VoiceBookingDialog {
         TextView t=label(text,16,Color.WHITE);t.setPadding(dp(13),dp(10),dp(13),dp(10));GradientDrawable bg=new GradientDrawable();bg.setColor(user?0xff3f6555:0xff243e35);bg.setCornerRadius(dp(14));t.setBackground(bg);
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,-2);p.gravity=user?Gravity.END:Gravity.START;if(!user)p.width=-1;p.setMargins(0,dp(8),0,0);t.setMaxWidth(Math.max(dp(180),activity.getResources().getDisplayMetrics().widthPixels-dp(72)));messages.addView(t,p);scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
     }
-    private boolean canListen(){return active()&&foreground&&!activity.isFinishing()&&!activity.isDestroyed()&&flow.step!=VoiceBookingFlow.Step.SAVING&&flow.step!=VoiceBookingFlow.Step.FINISHED;}
+    private boolean canListen(){return !querying&&active()&&foreground&&!activity.isFinishing()&&!activity.isDestroyed()&&flow.step!=VoiceBookingFlow.Step.SAVING&&flow.step!=VoiceBookingFlow.Step.FINISHED;}
     private void state(String text){
         if(closed)return;voiceState.setText(text);
         boolean hearing=text.startsWith("Escuchando")||text.startsWith("Activando")||text.startsWith("Volviendo");
         boolean speaking=text.startsWith("Asistente hablando");
         wave.mode=hearing?1:speaking?2:0;wave.invalidate();mic.invalidate();
-        voiceHint.setText(hearing?"No necesitas pulsar ningún botón.":speaking?"El micrófono se activará al terminar.":flow.step==VoiceBookingFlow.Step.FINISHED?"Puedes cerrar esta conversación.":flow.step==VoiceBookingFlow.Step.SAVING?"Validando el horario de tu viaje.":"Pulsa el micrófono o escribe para continuar.");
+        voiceHint.setText(hearing?"No necesitas pulsar ningún botón.":speaking?"El micrófono se activará al terminar.":flow.step==VoiceBookingFlow.Step.FINISHED?"Puedes cerrar esta conversación.":querying?"Consultando información…":flow.step==VoiceBookingFlow.Step.SAVING?"Validando el horario de tu viaje.":"Pulsa el micrófono o escribe para continuar.");
     }
     private GradientDrawable makeBg(int color,int radius){GradientDrawable shape=new GradientDrawable();shape.setColor(color);shape.setCornerRadius(dp(radius));return shape;}
     private final class VoiceWave extends View {
@@ -244,15 +245,34 @@ final class VoiceBookingDialog {
         autoPending=false;generation++;stopNative();if(tts!=null)tts.stop();state("Conversación pausada · pulsa Hablar para continuar");
     }
     private void answer(String s){
-        if(!active()||!foreground||external||flow.step==VoiceBookingFlow.Step.SAVING||flow.step==VoiceBookingFlow.Step.FINISHED)return;
+        if(!active()||!foreground||external||querying||flow.step==VoiceBookingFlow.Step.SAVING||flow.step==VoiceBookingFlow.Step.FINISHED)return;
         autoPending=false;generation++;stopNative();silentRetries=0;if(tts!=null)tts.stop();bubble(s,true);
-        boolean confirmed=flow.accept(s,LocalDateTime.now(zone));
+        LocalDateTime now=LocalDateTime.now(zone);
+        String n=AgendaAssistant.norm(s);
+        if(n.matches("gracias|no gracias|nada mas|eso es todo|cerrar|salir")){dialog.dismiss();return;}
+        boolean drafting=flow.step!=VoiceBookingFlow.Step.REQUEST;
+        AgendaAssistant.Query q=AgendaAssistant.parse(s,now,previousQuery,drafting);
+        if(!drafting&&q!=null&&q.kind==AgendaAssistant.Kind.GENERAL&&AgendaAssistant.booking(s,now.toLocalDate()))q=null;
+        if(q!=null){
+            if(q.calendar())previousQuery=q;
+            if(!q.calendar()&&q.kind!=AgendaAssistant.Kind.GENERAL){queryResult(AgendaAssistant.local(q,now,assistantName));return;}
+            querying=true;mic.setEnabled(false);send.setEnabled(false);state("Consultando…");host.query(this,q,s);return;
+        }
+        if(!drafting&&!AgendaAssistant.booking(s,now.toLocalDate())){
+            ask("Dime qué quieres consultar o indica los datos del viaje. "+AgendaAssistant.HELP,true);return;
+        }
+        boolean confirmed=flow.accept(s,now);
         if(confirmed){mic.setEnabled(false);send.setEnabled(false);ask(flow.prompt(),false);host.submit(this,flow);return;}
         if(flow.step==VoiceBookingFlow.Step.FINISHED){ask("Reserva cancelada. No se guardó nada.",false);mic.setEnabled(false);send.setEnabled(false);return;}
         ask(flow.prompt(),true);
     }
     void conflict(String detail){if(!active())return;flow.conflict();mic.setEnabled(true);send.setEnabled(true);ask("No puedo agendar ese horario. "+detail.trim().replace("\n• "," ").replace("• ","")+" Elige otro horario. "+flow.prompt(),true);}
     void retry(String msg){if(!active())return;flow.retryConfirmation();mic.setEnabled(true);send.setEnabled(true);ask(msg+" "+flow.prompt(),true);}
-    void finish(String msg){if(!active())return;flow.step=VoiceBookingFlow.Step.FINISHED;mic.setEnabled(false);send.setEnabled(false);ask(msg,false);}
+    void finish(String msg){if(!active())return;flow=new VoiceBookingFlow();mic.setEnabled(true);send.setEnabled(true);ask(msg+" ¿Quieres consultar algo más?",true);}
+    void queryResult(String message){
+        if(!active())return;querying=false;mic.setEnabled(true);send.setEnabled(true);
+        String next=flow.step==VoiceBookingFlow.Step.REQUEST?" ¿Algo más?":" Continuemos con la reserva. "+flow.prompt();
+        ask(message+next,true);
+    }
     private void shutdown(){if(closed)return;closed=true;wave.mode=0;stopNative();handler.removeCallbacksAndMessages(null);if(tts!=null){tts.stop();tts.shutdown();tts=null;}}
 }

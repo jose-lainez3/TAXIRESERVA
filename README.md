@@ -47,3 +47,6 @@ Usa una clave de Google AI Studio, token aleatorio privado y modelo activo compa
 
 ## Pruebas
 MVP: requiere validar compilación, instalación, permisos, eventos de Gemini, conflictos, recordatorios, edición, red caída y actualizaciones firmadas. Worker opcional no desplegado; configura los secretos de firma antes de compilar. No incluye AppFunctions, asignación de conductores, WhatsApp, pagos ni TaxiCMS.
+
+## Consultas del asistente por voz
+El chat reconoce preguntas de agenda, cantidad, próximo viaje, tarifas previstas, pasajeros, disponibilidad (intervalo de una hora), fecha y hora. Lee Google Calendar directamente con la cuenta y calendario seleccionados; no modifica eventos ni comparte datos de agenda con IA externa. Permite repreguntar por otro día, y después de una reserva confirmada mantiene la conversación. Las consultas generales requieren desplegar el Worker opcional `worker/` actualizado y configurar su URL/token, y se solicita consentimiento antes de transmitir cada pregunta. No se incluyen datos de calendario en la petición, no se ejecutan herramientas ni se promete acceso a internet en tiempo real. El proveedor puede aplicar cuotas o cargos; no se requiere para las funciones de agenda.

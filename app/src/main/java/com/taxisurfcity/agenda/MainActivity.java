@@ -87,8 +87,7 @@ public class MainActivity extends Activity {
     private void openVoiceChat(String initialRequest){
         WakeService.stop(this);
         if(voiceChat!=null&&voiceChat.active())return;
-        if(!google.enabled()||centralEndpoint().isEmpty()){showPage(4);toast("Conecta Google Calendar y el servidor central para reservar por voz.");return;}
-        voiceChat=new VoiceBookingDialog(this,this::submitVoiceBooking,assistantName(),initialRequest,()->{voiceChat=null;calendarHandler.removeCallbacks(restoreWake);calendarHandler.postDelayed(restoreWake,700);});
+        voiceChat=new VoiceBookingDialog(this,new VoiceBookingDialog.Host(){public void submit(VoiceBookingDialog chat,VoiceBookingFlow flow){submitVoiceBooking(chat,flow);}public void query(VoiceBookingDialog chat,AgendaAssistant.Query q,String text){queryAssistant(chat,q,text);}},assistantName(),initialRequest,()->{voiceChat=null;calendarHandler.removeCallbacks(restoreWake);calendarHandler.postDelayed(restoreWake,700);});
     }
     private String assistantName(){return WakePhrase.name(prefs.getString("assistant_name",WakePhrase.DEFAULT_NAME));}
     private String wakeIdle(){return WakeService.enabled(this)?"Activación automática habilitada · esperando permisos o inicio.":"Escucha desactivada · activa el modo permanente una sola vez.";}
@@ -154,6 +153,54 @@ public class MainActivity extends Activity {
                     catch(Exception e){toast("Busca Mostrar sobre otras aplicaciones en Ajustes de Android.");}
                 }else toast("Apertura automática habilitada.");
             }).show();
+    }
+    private void queryAssistant(VoiceBookingDialog chat,AgendaAssistant.Query q,String question){
+        if(q.kind==AgendaAssistant.Kind.GENERAL){generalQuestion(chat,question);return;}
+        if(!google.enabled()||google.selected().isEmpty()){chat.queryResult("Conecta y selecciona un calendario de Google en Ajustes para consultar tus viajes.");return;}
+        if(!q.calendar()){chat.queryResult("Indica una fecha y una hora para consultar.");return;}
+        final String id=google.selected(),account=google.account(),name=google.name();final long gen=googleGeneration;
+        google.run(false,access->{
+            boolean identity=false,allowed=false;
+            for(GoogleCalendar.Cal c:google.calendars(access)){if(c.primary&&c.id.equals(account))identity=true;if(c.id.equals(id)&&c.writable())allowed=true;}
+            if(!identity||!allowed)throw new SecurityException("Google account changed");
+            List<AgendaAssistant.Entry> result=new ArrayList<>();
+            for(JSONObject j:google.events(access,id,q.start(),q.end())){
+                if("cancelled".equals(j.optString("status")))continue;
+                Event e=googleEvent(j,name);
+                String p=match(e.description,"(?:pasajeros\\s*:\\s*(\\d+))");if(p.isEmpty())p=match(e.description,"(\\d+)\\s+pasajeros?");
+                result.add(new AgendaAssistant.Entry(e.begin,e.end,e.title,e.description,e.location,fare(e),p,isTrip(e),e.allDay));
+            }
+            return result;
+        },new GoogleCalendar.Done<List<AgendaAssistant.Entry>>(){
+            public void ok(List<AgendaAssistant.Entry> entries){if(gen!=googleGeneration||!id.equals(google.selected())||!account.equals(google.account())){chat.queryResult("Cambió el calendario seleccionado. Vuelve a preguntar.");return;}chat.queryResult(AgendaAssistant.summarize(q,entries,LocalDateTime.now(zone)));}
+            public void fail(String message){chat.queryResult("No pude consultar la agenda actual. "+message);}
+        });
+    }
+    private void generalQuestion(VoiceBookingDialog chat,String question){
+        final String endpoint=prefs.getString("endpoint",""),token=prefs.getString("token","");
+        if(endpoint.isEmpty()||token.isEmpty()){chat.queryResult("Todavía no tengo un modelo de conocimiento general conectado. "+AgendaAssistant.HELP+" Puedes configurar la IA opcional en Ajustes.");return;}
+        try{java.net.URI uri=new java.net.URI(endpoint);if(!"https".equalsIgnoreCase(uri.getScheme())||uri.getHost()==null||uri.getUserInfo()!=null)throw new Exception();}catch(Exception e){chat.queryResult("La dirección de la IA debe ser HTTPS válida.");return;}
+        if(question.length()>2000){chat.queryResult("La pregunta es demasiado larga. Intenta resumirla.");return;}
+        AlertDialog consent=new AlertDialog.Builder(this).setTitle("Consultar IA externa")
+            .setMessage("Se enviará solamente esta pregunta al servidor de IA configurado y a su proveedor. No se enviará tu calendario ni credenciales de Google. La IA no puede guardar ni modificar reservas. El proveedor puede aplicar límites o cargos.")
+            .setNegativeButton("Cancelar",(a,b)->chat.queryResult("Consulta externa cancelada."))
+            .setPositiveButton("Consultar",(a,b)->{
+                new Thread(()->{
+                    HttpURLConnection c=null;
+                    try{
+                        c=(HttpURLConnection)new URL(endpoint).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(12000);c.setReadTimeout(35000);c.setRequestMethod("POST");c.setDoOutput(true);
+                        c.setRequestProperty("Authorization","Bearer "+token);c.setRequestProperty("Content-Type","application/json");
+                        JSONObject req=new JSONObject().put("mode","chat").put("message",question);
+                        try(OutputStream out=c.getOutputStream()){out.write(req.toString().getBytes(StandardCharsets.UTF_8));}
+                        int code=c.getResponseCode();if(code!=200)throw new IOException("HTTP "+code);
+                        StringBuilder raw=new StringBuilder();try(BufferedReader reader=new BufferedReader(new InputStreamReader(c.getInputStream(),StandardCharsets.UTF_8))){String line;while((line=reader.readLine())!=null){raw.append(line);if(raw.length()>24000)throw new IOException();}}
+                        JSONObject result=new JSONObject(raw.toString());if(!"answer".equals(result.optString("status"))||result.optString("answer").trim().isEmpty())throw new IOException();
+                        String answer=result.optString("answer");runOnUiThread(()->chat.queryResult("IA externa: "+answer));
+                    }catch(Exception e){runOnUiThread(()->chat.queryResult("No pude obtener una respuesta de la IA externa. Comprueba su configuración y disponibilidad."));}
+                    finally{if(c!=null)c.disconnect();}
+                },"Assistant-general-query").start();
+            }).create();
+        consent.setOnCancelListener(a->chat.queryResult("Consulta externa cancelada."));consent.show();
     }
     private void submitVoiceBooking(VoiceBookingDialog chat,VoiceBookingFlow flow){
         if(!google.enabled()||centralEndpoint().isEmpty()){chat.finish("Conecta Google y el servidor central. No se guardó ninguna reserva.");return;}
@@ -253,7 +300,7 @@ public class MainActivity extends Activity {
         LinearLayout upcomingHeader=horizontal();TextView upcomingTitle=text("Próximos viajes",17,INK,true);weight(upcomingHeader,upcomingTitle);labelLink(upcomingHeader,"Ver agenda",()->showPage(1));add(body,upcomingHeader);homeAgenda=vertical();add(body,homeAgenda);
         body=pages[1];add(body,text("Agenda",24,INK,true));add(body,text("Eventos de los próximos 30 días. Puedes mostrar todos los calendarios visibles o solo el seleccionado.",14,MUTED,false));agendaCalendar=calendarShortcut("Calendario seleccionado");calendarScope=new Switch(this);calendarScope.setText("Mostrar todos los calendarios visibles");calendarScope.setTextColor(INK);calendarScope.setChecked(allCalendars);calendarScope.setOnCheckedChangeListener((v,checked)->{allCalendars=checked;prefs.edit().putBoolean("allCalendars",checked).apply();calendarStatus();refreshAgenda();});add(body,calendarScope);add(body,button("Sincronizar calendario",GOLD,BG,this::syncCalendar));add(body,button("Abrir calendario del celular",GREEN,INK,this::openPhoneCalendar));syncState=text("Sin lectura reciente",12,MUTED,false);add(body,syncState);agenda=vertical();add(body,agenda);
         body=pages[2];add(body,text("Asistente Gemini",24,INK,true));
-        LinearLayout ai=card("Asistente Gemini");add(ai,text("Dicta o escribe un viaje y prepara la reserva sin configurar ninguna API. Gemini es una opción adicional para interpretar frases más complejas.",14,INK,false));add(ai,button("Chat de voz TaxiReserva",GOLD,BG,this::openVoiceChat));add(ai,button("Abrir asistente del celular",GREEN,Color.WHITE,this::openAssistant));add(ai,button("Copiar instrucción de reserva sin conflictos",BG,INK,()->copy("@Google Calendar Antes de crear cualquier reserva consulta el calendario de reservas que te indique, en zona horaria America/El_Salvador, durante todo el intervalo solicitado. Si ya hay un evento no cancelado que coincide total o parcialmente con ese intervalo, incluyendo eventos de todo el día, NO crees ningún evento. Indica que ya existe una reserva o evento, su fecha y horario, y pide otra hora. Si no puedes consultar el calendario, tampoco crees el evento. Si está libre, confirma conmigo antes de crear un evento con título Viaje | origen → destino, ubicación de salida, pasajeros y tarifa. No dupliques eventos. Ejemplo: mañana de 8:00 a 9:00 a. m., El Tunco al aeropuerto, 2 pasajeros, $35.")));add(ai,text("La validación es obligatoria al guardar en TaxiReserva. El asistente externo puede crear eventos sin respetar esta instrucción; revisa los conflictos en Agenda.",12,MUTED,false));prompt=field("Ej.: mañana a las 8 desde El Tunco al aeropuerto, 2 pasajeros, $35",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);add(ai,prompt);add(ai,button("Dictar viaje",GOLD,BG,this::voice));add(ai,button("Preparar reserva sin API",GREEN,INK,()->localDraft(val(prompt))));add(ai,text("El chat de voz TaxiReserva no necesita ninguna clave ni configuración de Gemini.",12,MUTED,false));
+        LinearLayout ai=card("Asistente de TaxiReserva");add(ai,text("Consulta tus viajes, disponibilidad, tarifas y pasajeros, o reserva hablando. Las preguntas generales requieren configurar un modelo de IA opcional.",14,INK,false));add(ai,button("Chat de voz TaxiReserva",GOLD,BG,this::openVoiceChat));add(ai,button("Abrir asistente del celular",GREEN,Color.WHITE,this::openAssistant));add(ai,button("Copiar instrucción de reserva sin conflictos",BG,INK,()->copy("@Google Calendar Antes de crear cualquier reserva consulta el calendario de reservas que te indique, en zona horaria America/El_Salvador, durante todo el intervalo solicitado. Si ya hay un evento no cancelado que coincide total o parcialmente con ese intervalo, incluyendo eventos de todo el día, NO crees ningún evento. Indica que ya existe una reserva o evento, su fecha y horario, y pide otra hora. Si no puedes consultar el calendario, tampoco crees el evento. Si está libre, confirma conmigo antes de crear un evento con título Viaje | origen → destino, ubicación de salida, pasajeros y tarifa. No dupliques eventos. Ejemplo: mañana de 8:00 a 9:00 a. m., El Tunco al aeropuerto, 2 pasajeros, $35.")));add(ai,text("La validación es obligatoria al guardar en TaxiReserva. El asistente externo puede crear eventos sin respetar esta instrucción; revisa los conflictos en Agenda.",12,MUTED,false));prompt=field("Ej.: mañana a las 8 desde El Tunco al aeropuerto, 2 pasajeros, $35",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);add(ai,prompt);add(ai,button("Dictar viaje",GOLD,BG,this::voice));add(ai,button("Preparar reserva sin API",GREEN,INK,()->localDraft(val(prompt))));add(ai,text("Las consultas de agenda y las reservas no requieren Gemini. Para conocimiento general configura la IA opcional en Ajustes.",12,MUTED,false));
         body=pages[3];add(body,text("Viajes",24,INK,true));
         LinearLayout form=card("Nuevo viaje");destinationCalendar=text("Calendario de destino: sin conectar",13,MUTED,false);add(form,destinationCalendar);add(form,button("Cambiar calendario de destino",BG,INK,this::chooseCalendar));origin=field("Origen",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);destination=field("Destino",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);passengers=field("Pasajeros",InputType.TYPE_CLASS_NUMBER);price=field("Tarifa USD (opcional)",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);driver=field("Conductor asignado (opcional)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_WORDS);notes=field("Cliente / observaciones (opcional)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);for(EditText e:new EditText[]{origin,destination,passengers,price,driver,notes})add(form,e);startLabel=text("",16,INK,true);endLabel=text("",16,INK,true);add(form,startLabel);add(form,button("Cambiar fecha y hora de salida",BG,INK,()->pick(true)));add(form,endLabel);add(form,button("Cambiar fecha y hora de fin",BG,INK,()->pick(false)));updateTimes();add(form,button("Revisar y guardar viaje",GOLD,BG,this::review));
         add(body,text("Viajes programados",19,INK,true));tripAgenda=vertical();add(body,tripAgenda);
@@ -269,7 +316,7 @@ public class MainActivity extends Activity {
         LinearLayout connection=card("Calendario seleccionado");status=text("Selecciona el calendario donde guardarás las reservas.",14,INK,false);add(connection,status);
         add(connection,button("Seleccionar / cambiar calendario",GOLD,BG,this::chooseCalendar));
         add(connection,button("Sincronizar cuenta seleccionada",BG,INK,this::syncCalendar));add(connection,button("Ajustes de sincronización de Android",BG,INK,this::openSyncSettings));add(connection,button("Abrir Google Calendar",BG,INK,()->openUrl("https://calendar.google.com/calendar/")));
-        LinearLayout preferences=card("Aplicación");add(preferences,button("Configurar API Gemini opcional",BG,INK,this::settings));add(preferences,button("Ver versiones en GitHub",BG,INK,()->openUrl("https://github.com/jose-lainez3/TAXIRESERVA-UPDATES/releases"))); LinearLayout updateCard=card("Actualizaciones automáticas"); TextView updateState=text("",14,MUTED,false);add(updateCard,updateState);updates.bind(updateState);add(updateCard,button("Buscar actualización",GOLD,BG,()->updates.check(true)));Switch automaticUpdates=new Switch(this);automaticUpdates.setText("Buscar y descargar automáticamente");automaticUpdates.setTextColor(INK);automaticUpdates.setChecked(updates.isAutomatic());automaticUpdates.setOnCheckedChangeListener((v,enabled)->updates.setAutomatic(enabled));add(updateCard,automaticUpdates);add(preferences,text("TaxiReserva · "+versionName(),13,MUTED,false));
+        LinearLayout preferences=card("Aplicación");add(preferences,button("Configurar IA de conocimiento general (opcional)",BG,INK,this::settings));add(preferences,button("Ver versiones en GitHub",BG,INK,()->openUrl("https://github.com/jose-lainez3/TAXIRESERVA-UPDATES/releases"))); LinearLayout updateCard=card("Actualizaciones automáticas"); TextView updateState=text("",14,MUTED,false);add(updateCard,updateState);updates.bind(updateState);add(updateCard,button("Buscar actualización",GOLD,BG,()->updates.check(true)));Switch automaticUpdates=new Switch(this);automaticUpdates.setText("Buscar y descargar automáticamente");automaticUpdates.setTextColor(INK);automaticUpdates.setChecked(updates.isAutomatic());automaticUpdates.setOnCheckedChangeListener((v,enabled)->updates.setAutomatic(enabled));add(updateCard,automaticUpdates);add(preferences,text("TaxiReserva · "+versionName(),13,MUTED,false));
         View rule=new View(this);rule.setBackgroundColor(0xff365046);LinearLayout.LayoutParams ruleParams=new LinearLayout.LayoutParams(-1,dp(1));ruleParams.setMargins(dp(13),0,dp(13),0);root.addView(rule,ruleParams);
         nav=horizontal();nav.setGravity(android.view.Gravity.CENTER_VERTICAL);nav.setPadding(dp(5),dp(5),dp(5),dp(7));nav.setBackgroundColor(BG);
         String[] labels={"Inicio","Agenda","IA","Viajes","Ajustes"};String[] icons={"home","calendar","spark","car","settings"};
