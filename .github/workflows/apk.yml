@@ -75,6 +75,7 @@ jobs:
           javac -d "$RUNNER_TEMP/agenda-tests" app/src/main/java/com/taxisurfcity/agenda/TripParser.java app/src/main/java/com/taxisurfcity/agenda/VoiceBookingFlow.java app/src/main/java/com/taxisurfcity/agenda/AgendaAssistant.java tests/AgendaAssistantTest.java
           java -cp "$RUNNER_TEMP/agenda-tests" com.taxisurfcity.agenda.AgendaAssistantTest
           node --check worker/index.mjs
+          node --test worker/index.test.mjs
       - name: Bundle official Spanish offline voice model
         run: |
           mkdir -p app/src/main/assets

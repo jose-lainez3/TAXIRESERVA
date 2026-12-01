@@ -27,6 +27,35 @@ final class AgendaAssistant {
         }
     }
     static String norm(String s){return VoiceBookingFlow.norm(s).replaceAll("\\s+"," ");}
+    static String greeting(LocalDateTime now,String name){
+        String greeting=now.getHour()<12?"Buenos días":now.getHour()<19?"Buenas tardes":"Buenas noches";
+        return greeting+". "+name+" a tu disposición. ¿En qué puedo ayudarte?";
+    }
+    static String smallTalk(String raw,String name,LocalDateTime now){
+        String n=norm(raw);
+        if(n.matches("hola|buenos dias|buenas tardes|buenas noches|hola "+java.util.regex.Pattern.quote(norm(name))))return greeting(now,name);
+        if(n.matches("como estas|que tal|como te va"))return "Todo en orden por aquí. Estoy a tu disposición.";
+        if(n.matches("estas ahi|me escuchas|estas lista|estas listo"))return "Aquí estoy. Te escucho.";
+        return null;
+    }
+    private static final Map<String,Integer> NUMBERS=new HashMap<>();
+    static {String[] names={"cero","uno","dos","tres","cuatro","cinco","seis","siete","ocho","nueve","diez","once","doce","trece","catorce","quince","dieciseis","diecisiete","dieciocho","diecinueve","veinte"};for(int i=0;i<names.length;i++)NUMBERS.put(names[i],i);NUMBERS.put("un",1);NUMBERS.put("una",1);}
+    private static BigDecimal number(String s){Integer i=NUMBERS.get(s);return i==null?new BigDecimal(s.replace(',','.')):BigDecimal.valueOf(i);}
+    static String calculate(String raw){
+        String n=java.text.Normalizer.normalize(raw.trim(),java.text.Normalizer.Form.NFD).replaceAll("\\p{M}+","").toLowerCase(Locale.ROOT).replaceAll("[¿?¡!]","").replaceFirst("\\.$","").trim();
+        java.util.regex.Matcher m=java.util.regex.Pattern.compile("^(?:(?:cuanto es|cuanto son|cuanto da|calcula|calcular|resultado de|dime cuanto es)\\s+)?(-?\\d{1,12}(?:[.,]\\d{1,6})?|[a-z]+)\\s*(mas|menos|por|entre|dividido entre|multiplicado por|[+*/-])\\s*(-?\\d{1,12}(?:[.,]\\d{1,6})?|[a-z]+)$").matcher(n);
+        if(!m.matches())return null;
+        try{
+            BigDecimal x=number(m.group(1)),y=number(m.group(3)),result;
+            switch(m.group(2)){
+                case "mas":case "+":result=x.add(y);break;
+                case "menos":case "-":result=x.subtract(y);break;
+                case "por":case "multiplicado por":case "*":result=x.multiply(y);break;
+                default:if(y.signum()==0)return "No es posible dividir entre cero.";result=x.divide(y,8,java.math.RoundingMode.HALF_UP);break;
+            }
+            return "El resultado es "+result.stripTrailingZeros().toPlainString()+".";
+        }catch(NumberFormatException e){return null;}
+    }
     private static boolean has(String s,String words){return s.matches("(?s).*\\b(?:"+words+")\\b.*");}
     private static Query simple(Kind k){return new Query(k,null,null,"","");}
     static boolean booking(String raw,LocalDate today){
@@ -45,13 +74,13 @@ final class AgendaAssistant {
         boolean travel=has(n,"taxis?|viajes?|reservas?|traslados?|tours?|transporte");
         boolean query=has(n,"que|cual|cuales|cuantos?|cuantas?|cuanto|tengo|hay|dime|muestra|consulta|revisa|lista|agendados?|programados?|pendientes?");
         boolean free=has(n,"disponibilidad|disponible|libre|ocupado|ocupada|ocupados|puedo reservar|puedo agendar|puedo hacer un viaje");
-        boolean cash=has(n,"ingresos|dinero|ganar|ganancia|ganancias|generar|facturar|total de tarifas|cuanto cobrare|cuanto voy a cobrar");
+        boolean cash=has(n,"ingresos|dinero|ganar|ganancia|ganancias|generar|facturar|total de tarifas|cuanto cobrare|cuanto voy a cobrar")||(has(n,"tarifas?|precios?|cobros?")&&has(n,"cuanto|cuanta|cuantos|cuantas|suma|sumar|total|dime|muestra|hoy|este dia|manana|semana|mes"));
         boolean passengers=has(n,"cuantos pasajeros|cuantas personas|total de pasajeros");
         boolean event=has(n,"eventos?|citas?|agenda")&&query&&!booking(raw,now.toLocalDate());
         boolean next=has(n,"proximo|proxima|siguiente");
         boolean follow=previous!=null&&previous.calendar()&&n.matches("^(?:y\\s+)?(?:para\\s+)?(?:hoy|manana|pasado manana|ayer|esta semana|la proxima semana|proxima semana|este mes|el proximo mes|proximo mes|\\d{1,2} de [a-z]+(?: de \\d{4})?)(?:\\s*)$");
         Kind k;
-        if(previous!=null&&previous.calendar()&&!drafting&&!has(n,"hoy|manana|ayer|semana|mes")&&TripParser.parse(raw,now.toLocalDate()).date==null){
+        if(previous!=null&&previous.calendar()&&!drafting&&!has(n,"hoy|este dia|el dia de hoy|manana|ayer|semana|mes")&&TripParser.parse(raw,now.toLocalDate()).date==null){
             Kind derived=cash?Kind.INCOME:passengers?Kind.PASSENGERS:n.matches("^(?:y )?(?:cuantos|cuantas|cuantos son|cuantas son|cuantos en total|cuantas en total)(?: viajes| reservas| taxis)?$")?Kind.COUNT:null;
             if(derived!=null&&previous.kind!=Kind.FREE)return new Query(derived,previous.from,previous.to,previous.label,previous.filter);
         }
@@ -68,12 +97,13 @@ final class AgendaAssistant {
         LocalDate today=now.toLocalDate(),a=today,b=today.plusDays(1);
         String label="hoy";
         TripParser.Draft d=TripParser.parse(raw,today);
-        boolean explicit=d.date!=null||has(n,"ayer|semana|mes");
+        boolean explicit=d.date!=null||has(n,"hoy|este dia|el dia de hoy|ayer|semana|mes");
         if(has(n,"proxima semana|semana que viene")){a=today.with(DayOfWeek.MONDAY).plusWeeks(1);b=a.plusWeeks(1);label="la próxima semana";}
         else if(has(n,"esta semana|semana actual|semana")){a=today.with(DayOfWeek.MONDAY);b=a.plusWeeks(1);label="esta semana";}
         else if(has(n,"proximo mes|mes que viene")){a=today.withDayOfMonth(1).plusMonths(1);b=a.plusMonths(1);label="el próximo mes";}
         else if(has(n,"este mes|mes actual|mes")){a=today.withDayOfMonth(1);b=a.plusMonths(1);label="este mes";}
         else if(has(n,"ayer")){a=today.minusDays(1);b=a.plusDays(1);label="ayer";}
+        else if(has(n,"hoy|este dia|el dia de hoy")){a=today;b=a.plusDays(1);label="hoy";}
         else if(d.date!=null){a=d.date;b=a.plusDays(1);label=DAY.format(a);}
         else if(k==Kind.NEXT||((k==Kind.LIST||k==Kind.COUNT||k==Kind.EVENTS)&&has(n,"agendados?|programados?|pendientes?|proximos?"))){b=today.plusDays(30);label="los próximos 30 días";}
         if(k==Kind.FREE){
@@ -121,12 +151,13 @@ final class AgendaAssistant {
         }
         String period=q.label+(q.filter.isEmpty()?"":" hacia "+q.filter);
         if(q.kind==Kind.NEXT)return selected.isEmpty()?"No encontré próximos viajes en "+period+".":"Tu próximo viaje es "+line(selected.get(0))+".";
-        int n=selected.size();String count="Encontré "+n+(q.kind==Kind.EVENTS?" eventos":" viajes")+" en "+period+".";
-        if(q.kind==Kind.COUNT||n==0)return count;
+        int n=selected.size();String count="He revisado tu agenda: "+n+(q.kind==Kind.EVENTS?(n==1?" evento":" eventos"):(n==1?" viaje":" viajes"))+" en "+period+".";
+        if(q.kind==Kind.COUNT)return count;
+        if(n==0)return q.kind==Kind.INCOME?count+" No hay tarifas registradas para ese período.":count;
         if(q.kind==Kind.INCOME){
             BigDecimal sum=BigDecimal.ZERO;int unknown=0;
             for(Entry e:selected)try{if(e.rate.isEmpty())throw new Exception();sum=sum.add(new BigDecimal(e.rate.replace(',','.')));}catch(Exception ex){unknown++;}
-            return count+" Las tarifas registradas suman "+sum.stripTrailingZeros().toPlainString()+" dólares. Son ingresos previstos, no cobros confirmados."+ (unknown>0?" Hay "+unknown+" viajes sin tarifa registrada.":"");
+            return "Las tarifas registradas para "+period+" suman "+sum.stripTrailingZeros().toPlainString()+" dólares, correspondientes a "+n+(n==1?" viaje.":" viajes.")+" Son ingresos previstos, no cobros confirmados."+(unknown>0?" Hay "+unknown+(unknown==1?" viaje sin tarifa registrada.":" viajes sin tarifa registrada."):"");
         }
         if(q.kind==Kind.PASSENGERS){
             long total=0;int unknown=0;for(Entry e:selected)try{total+=Integer.parseInt(e.passengers);}catch(Exception ex){unknown++;}

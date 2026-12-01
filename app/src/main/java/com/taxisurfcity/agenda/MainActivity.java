@@ -206,16 +206,30 @@ public class MainActivity extends Activity {
             try{
                 c=(HttpURLConnection)new URL(endpoint).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(12000);c.setReadTimeout(75000);c.setRequestMethod("POST");c.setDoOutput(true);
                 c.setRequestProperty("Authorization","Bearer "+token);c.setRequestProperty("Content-Type","application/json");
-                JSONObject req=new JSONObject().put("mode","chat").put("message",question).put("history",history);
+                JSONObject req=new JSONObject().put("mode","chat").put("message",question).put("history",history).put("assistantName",chat.assistantName());
                 try(OutputStream out=c.getOutputStream()){out.write(req.toString().getBytes(StandardCharsets.UTF_8));}
-                int code=c.getResponseCode();if(code!=200)throw new IOException("HTTP "+code);
-                StringBuilder raw=new StringBuilder();try(BufferedReader reader=new BufferedReader(new InputStreamReader(c.getInputStream(),StandardCharsets.UTF_8))){String line;while((line=reader.readLine())!=null){raw.append(line);if(raw.length()>24000)throw new IOException();}}
-                JSONObject result=new JSONObject(raw.toString());if(!"answer".equals(result.optString("status"))||result.optString("answer").trim().isEmpty())throw new IOException();
+                int code=c.getResponseCode();
+                InputStream stream=code==200?c.getInputStream():c.getErrorStream();
+                if(stream==null)throw new IOException(aiError(code,""));
+                StringBuilder raw=new StringBuilder();try(BufferedReader reader=new BufferedReader(new InputStreamReader(stream,StandardCharsets.UTF_8))){String line;while((line=reader.readLine())!=null){raw.append(line);if(raw.length()>24000)throw new IOException();}}
+                if(code!=200){String reason="";try{reason=new JSONObject(raw.toString()).optString("code");}catch(Exception ignored){}throw new IOException(aiError(code,reason));}
+                JSONObject result=new JSONObject(raw.toString());if(!"answer".equals(result.optString("status"))||result.optString("answer").trim().isEmpty())throw new IOException("El servidor no devolvió una respuesta válida. Verifica que taxireserva-ai tenga el código actualizado.");
                 String answer=result.optString("answer");
                 runOnUiThread(()->chat.generalResult(question,answer));
-            }catch(Exception e){runOnUiThread(()->chat.queryResult("No pude obtener respuesta del modelo. Comprueba su configuración o cuota. "+(e.getMessage()!=null&&e.getMessage().matches("HTTP \\d+")?e.getMessage():"")));}
+            }catch(Exception e){String detail=e instanceof java.net.SocketTimeoutException?"El modelo tardó demasiado en responder.":e instanceof java.net.UnknownHostException?"No encontré el servidor de IA. Revisa la dirección y la conexión.":e instanceof IOException&&e.getMessage()!=null&&(e.getMessage().startsWith("HTTP ")||e.getMessage().startsWith("El servidor no devolvió"))?e.getMessage():"No pude comunicarme con el modelo. Comprueba internet y la URL de IA.";runOnUiThread(()->chat.queryResult(detail+" Las funciones de agenda siguen disponibles."));}
             finally{if(c!=null)c.disconnect();}
         },"Assistant-general-query").start();
+    }
+    private String aiError(int status,String code){
+        if("QUOTA".equals(code))return "HTTP "+status+": se agotó la cuota diaria del proveedor. No se realizarán más intentos automáticos.";
+        if(status==401)return "HTTP 401: el token de TaxiReserva no coincide con APP_ACCESS_TOKEN en Cloudflare.";
+        if(status==403)return "HTTP 403: el proveedor no autorizó este modelo o esta cuenta.";
+        if(status==404||status==405)return "HTTP "+status+": revisa la URL de taxireserva-ai; no uses la del servidor de reservas ni /health.";
+        if(status==429)return "HTTP 429: el proveedor limitó las solicitudes. Puede ser cuota o capacidad temporal.";
+        if("MISSING_BINDING".equals(code))return "HTTP "+status+": falta la vinculación Workers AI llamada AI.";
+        if("MISSING_TOKEN".equals(code))return "HTTP "+status+": falta el secreto APP_ACCESS_TOKEN en el Worker.";
+        if(status==503)return "HTTP 503: el servidor o modelo no está disponible o está sin configurar.";
+        return "HTTP "+status+": el modelo no respondió correctamente.";
     }
     private void submitVoiceBooking(VoiceBookingDialog chat,VoiceBookingFlow flow){
         if(!google.enabled()||centralEndpoint().isEmpty()){chat.finish("Conecta Google y el servidor central. No se guardó ninguna reserva.");return;}

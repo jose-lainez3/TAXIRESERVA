@@ -17,14 +17,14 @@ final class VoiceBookingFlow {
     private static final DateTimeFormatter TIME=DateTimeFormatter.ofPattern("h:mm a",ES);
     static String norm(String s){return Normalizer.normalize(s.trim(),Normalizer.Form.NFD).replaceAll("\\p{M}+","").toLowerCase(Locale.ROOT).replaceAll("[.!¡¿?,;]+","").trim();}
     String prompt(){switch(step){
-        case REQUEST:return "¿Qué viaje deseas reservar? Dime origen, destino, fecha, hora y pasajeros.";
-        case ORIGIN:return "¿Desde dónde saldrá el viaje?";
+        case REQUEST:return "Estoy listo para ayudarte con la reserva. Dime los datos del viaje.";
+        case ORIGIN:return "Entendido. ¿Desde dónde saldrá el viaje?";
         case DESTINATION:return "¿Cuál es el destino?";
         case DATE:return "¿Qué día será el viaje? Puedes decir mañana o una fecha como 15 de diciembre.";
         case TIME:return "¿A qué hora? Indica mañana o tarde, por ejemplo ocho de la mañana.";
         case PASSENGERS:return "¿Cuántos pasajeros viajarán?";
         case CONFIRM:return "Confirma: viaje de "+origin+" a "+destination+", "+DATE.format(date)+", de "+TIME.format(time)+" a "+TIME.format(time.plusHours(1))+(time.plusHours(1).isBefore(time)?" del día siguiente":"")+", "+passengers+" pasajeros"+(price.isEmpty()?", tarifa pendiente":", tarifa "+price+" dólares")+". Di sí, confirmar, o no para cambiar los datos.";
-        case SAVING:return "Comprobando disponibilidad y registrando la reserva.";
+        case SAVING:return "Permíteme verificar la disponibilidad antes de registrar el viaje.";
         default:return "Conversación terminada.";
     }}
     private Step next(LocalDateTime now){
