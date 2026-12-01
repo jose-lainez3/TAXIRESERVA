@@ -75,6 +75,26 @@ jobs:
           javac -d "$RUNNER_TEMP/agenda-tests" app/src/main/java/com/taxisurfcity/agenda/TripParser.java app/src/main/java/com/taxisurfcity/agenda/VoiceBookingFlow.java app/src/main/java/com/taxisurfcity/agenda/AgendaAssistant.java tests/AgendaAssistantTest.java
           java -cp "$RUNNER_TEMP/agenda-tests" com.taxisurfcity.agenda.AgendaAssistantTest
           node --check worker/index.mjs
+      - name: Bundle official Spanish offline voice model
+        run: |
+          mkdir -p app/src/main/assets
+          curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 240 \
+            https://alphacephei.com/vosk/models/vosk-model-small-es-0.42.zip \
+            -o app/src/main/assets/vosk-es-0.42.zip
+          python3 - <<'PY'
+          import zipfile
+          from pathlib import PurePosixPath
+          p='app/src/main/assets/vosk-es-0.42.zip'
+          with zipfile.ZipFile(p) as z:
+              names=z.namelist()
+              assert len(names)<4096
+              assert all(n.startswith('vosk-model-small-es-0.42/') and '..' not in PurePosixPath(n).parts for n in names)
+              assert sum(x.file_size for x in z.infolist())<220*1024*1024
+              assert 'vosk-model-small-es-0.42/am/final.mdl' in names
+              assert 'vosk-model-small-es-0.42/conf/model.conf' in names
+              assert z.testzip() is None
+          PY
+          sha256sum app/src/main/assets/vosk-es-0.42.zip
       - name: Build signed production APK
         run: |
           gradle --no-daemon lintRelease assembleRelease

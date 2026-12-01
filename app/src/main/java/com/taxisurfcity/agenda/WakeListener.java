@@ -1,79 +1,111 @@
 package com.taxisurfcity.agenda;
-
+import android.Manifest;
 import android.content.Context;
-import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.media.*;
 import android.os.*;
-import android.speech.*;
+import org.json.*;
+import org.vosk.Model;
+import org.vosk.Recognizer;
+import java.io.*;
 import java.util.*;
+import java.util.zip.*;
 
-/** Opt-in on-device standby owned by a visible microphone foreground service. */
+/** Streaming Spanish recognition. PCM is processed in memory, never stored or uploaded. */
 final class WakeListener {
     interface Host {void state(String text,boolean active);void activated(String command);}
-    private final Context activity;
+    private static final String ARCHIVE="vosk-es-0.42.zip",ROOT="vosk-model-small-es-0.42";
+    private static final int RATE=16000;
+    private final Context context;
     private final Host host;
-    private final Handler handler=new Handler(Looper.getMainLooper());
-    private SpeechRecognizer recognizer;
-    private boolean active;
-    private int generation,failures;
-    private String name;
-    private static final String[] LANGUAGES={"es-SV","es-US","es-MX","es-ES","es"};
-    private int languageIndex=0,misses=0;
-    private Runnable watchdog;
-    WakeListener(Context activity,Host host){this.activity=activity;this.host=host;}
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private volatile boolean active;
+    private volatile int generation;
+    private volatile AudioRecord recording;
+    private Thread thread;
+    WakeListener(Context c,Host h){context=c.getApplicationContext();host=h;}
     boolean active(){return active;}
-    boolean supported(){return Build.VERSION.SDK_INT>=31&&SpeechRecognizer.isOnDeviceRecognitionAvailable(activity);}
+    static boolean supported(Context c){
+        if(!c.getPackageManager().hasSystemFeature(PackageManager.FEATURE_MICROPHONE))return false;
+        try(InputStream in=c.getAssets().open(ARCHIVE)){return true;}catch(IOException e){return false;}
+    }
+    private boolean valid(int g){return active&&generation==g;}
     void start(String requestedName){
         if(active)return;
-        if(!supported()){host.state("Este dispositivo no ofrece reconocimiento local compatible. Usa el chat de voz normal.",false);return;}
-        name=WakePhrase.name(requestedName);active=true;failures=0;misses=0;languageIndex=0;
-        listen();
+        if(!supported(context)){host.state("Modelo de voz local no disponible.",false);return;}
+        if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){host.state("Autoriza el micrófono.",false);return;}
+        active=true;final int g=++generation;final String name=WakePhrase.name(requestedName);
+        host.state("Preparando modelo español local…",true);
+        thread=new Thread(()->run(g,name),"Vosk-wake");thread.start();
     }
-    private void listen(){
-        if(!active)return;
-        if(Build.VERSION.SDK_INT<31){stop("El reconocimiento local necesita Android 12 o superior.");return;}
-        release();
-        final int turn=++generation;
+    private File modelDirectory(int g)throws IOException{
+        synchronized(WakeListener.class){
+            File folder=new File(context.getFilesDir(),"voice-model-es-042"),marker=new File(folder,".ready");
+            if(marker.isFile())return new File(folder,ROOT);
+            if(!valid(g))throw new IOException("cancelled");
+            deleteTree(folder);if(!folder.mkdirs()&&!folder.isDirectory())throw new IOException("folder");
+            long total=0;int count=0;
+            try(ZipInputStream zip=new ZipInputStream(context.getAssets().open(ARCHIVE))){
+                ZipEntry e;byte[] bytes=new byte[32768];
+                while((e=zip.getNextEntry())!=null){
+                    if(!valid(g))throw new IOException("cancelled");
+                    if(++count>4096||!e.getName().startsWith(ROOT+"/"))throw new IOException("model entry");
+                    File file=new File(folder,e.getName());
+                    if(!file.getCanonicalPath().startsWith(folder.getCanonicalPath()+File.separator))throw new IOException("unsafe path");
+                    if(e.isDirectory()){if(!file.mkdirs()&&!file.isDirectory())throw new IOException("directory");continue;}
+                    File parent=file.getParentFile();if(!parent.mkdirs()&&!parent.isDirectory())throw new IOException("directory");
+                    try(OutputStream out=new FileOutputStream(file)){int n;while((n=zip.read(bytes))!=-1){if(!valid(g))throw new IOException("cancelled");total+=n;if(total>220L*1024*1024)throw new IOException("size");out.write(bytes,0,n);}}
+                }
+                if(!new File(folder,ROOT+"/am/final.mdl").isFile()||!new File(folder,ROOT+"/conf/model.conf").isFile())throw new IOException("incomplete model");
+                if(!marker.createNewFile())throw new IOException("marker");
+            }catch(IOException e){deleteTree(folder);throw e;}
+            return new File(folder,ROOT);
+        }
+    }
+    private static void deleteTree(File f){File[] children=f.listFiles();if(children!=null)for(File child:children)deleteTree(child);if(f.exists())f.delete();}
+    @android.annotation.SuppressLint("MissingPermission")
+    private void run(int g,String name){
+        AudioRecord mic=null;
         try{
-            recognizer=SpeechRecognizer.createOnDeviceSpeechRecognizer(activity);
-            recognizer.setRecognitionListener(new RecognitionListener(){
-                public void onReadyForSpeech(Bundle b){if(valid(turn))host.state("Escuchando ("+LANGUAGES[languageIndex]+"). Di «Oye, "+name+"».",true);}
-                public void onBeginningOfSpeech(){if(valid(turn))host.state("Voz detectada · comprobando frase de activación…",true);}
-                public void onRmsChanged(float r){}
-                public void onBufferReceived(byte[] b){}
-                public void onEndOfSpeech(){}
-                public void onPartialResults(Bundle b){}
-                public void onEvent(int e,Bundle b){}
-                public void onResults(Bundle b){
-                    if(!valid(turn))return;
-                    ArrayList<String> words=b==null?null:b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    // Examine up to three complete hypotheses. Never activate on a partial transcript.
-                    String command=WakePhrase.firstCommand(words,name);
-                    if(command!=null){active=false;handler.removeCallbacksAndMessages(null);release();host.activated(command);return;}
-                    failures=0;misses++;host.state("Frase no reconocida. Di «Oye, "+name+"». Intentos: "+misses,true);again(850);
-                }
-                public void onError(int e){
-                    if(!valid(turn))return;
-                    if(e==SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED||e==SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE){
-                        if(languageIndex+1<LANGUAGES.length){languageIndex++;host.state("Probando reconocimiento local "+LANGUAGES[languageIndex]+"…",true);again(1000);return;}
-                        stop("No hay un modelo de español sin conexión disponible. Descarga español en los ajustes de reconocimiento de voz de Android. Código "+e+".");return;
+            File path=modelDirectory(g);if(!valid(g))return;
+            try(Model model=new Model(path.getAbsolutePath());Recognizer rec=new Recognizer(model,RATE)){
+                if(!valid(g))return;
+                rec.setMaxAlternatives(3);
+                int min=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
+                if(min<=0)throw new IOException("unsupported microphone");
+                mic=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(min,6400));
+                if(mic.getState()!=AudioRecord.STATE_INITIALIZED)throw new IOException("microphone");
+                recording=mic;if(!valid(g))return;
+                mic.startRecording();if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("recording");
+                main.post(()->{if(valid(g))host.state("Escucha local continua · di «Oye, "+name+"».",true);});
+                short[] pcm=new short[1600];
+                while(valid(g)){
+                    int n=mic.read(pcm,0,pcm.length);if(!valid(g))break;
+                    if(n<0)throw new IOException("audio "+n);if(n==0){Thread.sleep(40);continue;}
+                    if(rec.acceptWaveForm(pcm,n)){
+                        JSONObject j=new JSONObject(rec.getResult());ArrayList<String> hypotheses=new ArrayList<>();
+                        JSONArray alt=j.optJSONArray("alternatives");
+                        if(alt!=null){for(int i=0;i<Math.min(3,alt.length());i++){JSONObject a=alt.optJSONObject(i);if(a!=null)hypotheses.add(a.optString("text"));}}
+                        else hypotheses.add(j.optString("text"));
+                        String command=WakePhrase.firstCommand(hypotheses,name);
+                        if(command!=null){
+                            final String found=command;mic.stop();mic.release();recording=null;mic=null;
+                            main.post(()->{if(valid(g)){active=false;generation++;host.activated(found);}});return;
+                        }
                     }
-                    if(e==SpeechRecognizer.ERROR_NO_MATCH||e==SpeechRecognizer.ERROR_SPEECH_TIMEOUT){failures=0;again(1000);return;}
-                    if(e==SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS){stop("Android no permite usar el micrófono. Comprueba los permisos. Código "+e+".");return;}
-                    if(++failures<=3){host.state("Reconocimiento temporalmente no disponible. Reintentando ("+e+")…",true);again(e==SpeechRecognizer.ERROR_TOO_MANY_REQUESTS?12000:2500);return;}
-                    stop("No se pudo mantener la escucha local. Código Android "+e+". Vuelve a activar la escucha.");
                 }
-            });
-            Intent intent=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE,LANGUAGES[languageIndex]);
-            intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);
-            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,3);
-            host.state("Preparando escucha local "+LANGUAGES[languageIndex]+"…",true);recognizer.startListening(intent);
-            watchdog=()->{if(valid(turn)){if(++failures>3){stop("El motor de voz dejó de responder. Vuelve a activar la escucha.");return;}again(1800);}};handler.postDelayed(watchdog,30000L);
-        }catch(Exception e){stop("No se pudo activar el reconocimiento local. Usa el chat normal.");}
+            }
+        }catch(Exception|LinkageError e){
+            main.post(()->{if(valid(g)){active=false;generation++;host.state("Motor local detenido. Comprueba el micrófono y vuelve a abrir TaxiReserva. ("+e.getClass().getSimpleName()+")",false);}});
+        }finally{
+            if(mic!=null){try{mic.stop();}catch(Exception ignored){}try{mic.release();}catch(Exception ignored){}}
+            if(recording==mic)recording=null;
+        }
     }
-    private boolean valid(int turn){return active&&generation==turn;}
-    private void again(long delay){release();handler.postDelayed(()->{if(active)listen();},delay);}
-    private void release(){if(watchdog!=null){handler.removeCallbacks(watchdog);watchdog=null;}generation++;if(recognizer!=null){try{recognizer.cancel();}catch(Exception ignored){}try{recognizer.destroy();}catch(Exception ignored){}recognizer=null;}}
-    void stop(String message){boolean was=active;active=false;handler.removeCallbacksAndMessages(null);release();if(was)host.state(message,false);}
+    void stop(String message){
+        boolean was=active;active=false;generation++;
+        AudioRecord mic=recording;if(mic!=null)try{mic.stop();}catch(Exception ignored){}
+        if(thread!=null){thread.interrupt();thread=null;}
+        if(was)host.state(message,false);
+    }
 }

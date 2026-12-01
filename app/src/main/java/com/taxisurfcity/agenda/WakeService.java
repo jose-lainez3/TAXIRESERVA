@@ -9,7 +9,7 @@ import android.os.*;
 import android.provider.Settings;
 import java.util.function.Consumer;
 
-/** Opt-in microphone foreground service. Pauses on lock; never starts from boot. */
+/** Opt-in microphone foreground service. Optional lock-screen listening; never starts from boot. */
 public final class WakeService extends Service {
     static final String OPEN="com.taxisurfcity.agenda.WAKE_OPEN";
     private static final String STOP="com.taxisurfcity.agenda.WAKE_STOP";
@@ -27,7 +27,7 @@ public final class WakeService extends Service {
     private final BroadcastReceiver screenOff=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent i){
             String action=i.getAction();
-            if(Intent.ACTION_SCREEN_OFF.equals(action)){pauseForLock();return;}
+            if(Intent.ACTION_SCREEN_OFF.equals(action)){if(!listenLocked(WakeService.this))pauseForLock();return;}
             if(Intent.ACTION_USER_PRESENT.equals(action)||Intent.ACTION_SCREEN_ON.equals(action)){
                 if(pausedForLock&&!locked()&&enabled(WakeService.this)&&!finishing)resumeListener();
             }
@@ -49,7 +49,7 @@ public final class WakeService extends Service {
     }
     @android.annotation.SuppressLint("MissingPermission")
     private void resumeListener(){
-        if(finishing||locked()||!enabled(this))return;
+        if(finishing||(locked()&&!listenLocked(this))||!enabled(this))return;
         if(listener!=null&&listener.active())return;
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED||!notificationsAvailable(this)){finish("Permisos de escucha no disponibles.");return;}
         pausedForLock=false;
@@ -72,7 +72,8 @@ public final class WakeService extends Service {
         NotificationManager n=c.getSystemService(NotificationManager.class);if(n!=null)n.cancel(ALERT_ID);
         return value==null?"":value;
     }
-    static boolean supported(Context c){return Build.VERSION.SDK_INT>=31&&android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(c);}
+    static boolean supported(Context c){return WakeListener.supported(c);}
+    static boolean listenLocked(Context c){return c.getSharedPreferences("agenda",MODE_PRIVATE).getBoolean("wake_locked",false);}
     static boolean notificationsAvailable(Context c){
         NotificationManager n=c.getSystemService(NotificationManager.class);
         return n!=null&&n.areNotificationsEnabled()&&(Build.VERSION.SDK_INT<33||c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED);
@@ -118,7 +119,7 @@ public final class WakeService extends Service {
     private Notification listeningNotification(){
         PendingIntent stop=PendingIntent.getService(this,7104,new Intent(this,WakeService.class).setAction(STOP),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle(name+(pausedForLock?" · Escucha pausada":" · Micrófono activo"))
-            .setContentText(pausedForLock?"Se reanudará al desbloquear":"Di «Oye, "+name+"» · escucha habilitada").setOngoing(true).setOnlyAlertOnce(true)
+            .setContentText(pausedForLock?"Se reanudará al desbloquear":"Di «Oye, "+name+"» · escucha local sin temporizador").setOngoing(true).setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(openPending())
             .addAction(new Notification.Action.Builder(null,"Abrir chat",openPending()).build())
             .addAction(new Notification.Action.Builder(null,"Detener",stop).build()).build();
@@ -128,15 +129,16 @@ public final class WakeService extends Service {
         if(finishing)return;
         KeyguardManager keyguard=getSystemService(KeyguardManager.class);
         PowerManager power=getSystemService(PowerManager.class);
-        if(keyguard==null||keyguard.isKeyguardLocked()||power==null||!power.isInteractive()){pauseForLock();return;}
-        pending=command;pendingUntil=SystemClock.elapsedRealtime()+120000L;
+        if(keyguard==null||power==null){pauseForLock();return;}
+        boolean lockedNow=keyguard.isKeyguardLocked()||!power.isInteractive();if(lockedNow&&!listenLocked(this)){pauseForLock();return;}
+        pending=lockedNow?"":command;pendingUntil=SystemClock.elapsedRealtime()+120000L;
         if(notificationsAvailable(this)){
             Notification alert=new Notification.Builder(this,ALERT_CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                .setContentTitle(name+" te está esperando").setContentText("Toca para continuar la reserva por voz.")
+                .setContentTitle(name+" te está esperando").setContentText(lockedNow?"Desbloquea el teléfono y toca para conversar.":"Toca para conversar por voz.")
                 .setContentIntent(openPending()).setAutoCancel(true).setTimeoutAfter(120000L).setVisibility(Notification.VISIBILITY_PRIVATE).build();
             notifications.notify(ALERT_ID,alert);
         }
-        boolean canOpen=visible||(getSharedPreferences("agenda",MODE_PRIVATE).getBoolean("wake_auto_open",false)&&Settings.canDrawOverlays(this));
+        boolean canOpen=!lockedNow&&(visible||(getSharedPreferences("agenda",MODE_PRIVATE).getBoolean("wake_auto_open",false)&&Settings.canDrawOverlays(this)));
         finish("Frase detectada. Abre el chat para continuar.");
         if(canOpen)try{startActivity(openIntent());}catch(Exception ignored){/* The notification is the fallback. */}
     }

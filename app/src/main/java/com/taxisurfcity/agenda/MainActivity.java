@@ -106,7 +106,7 @@ public class MainActivity extends Activity {
     }
     private void restoreWakeMode(){
         if(!googleForeground||isFinishing()||isDestroyed()||launchChatPending||pendingWakePermission||wakeSetupShowing||(voiceChat!=null&&voiceChat.active()))return;
-        if(!google.enabled()||centralEndpoint().isEmpty()||!WakeService.supported(this))return;
+        if(!WakeService.supported(this))return;
         if(WakeService.enabled(this)){
             if(!WakeService.active())startWakeService();
         }else if(!prefs.getBoolean("wake_setup_seen",false))showWakeSetup();
@@ -114,16 +114,18 @@ public class MainActivity extends Activity {
     private void toggleWake(){
         if(WakeService.enabled(this)){WakeService.setEnabled(this,false);WakeService.stop(this);updateWakeState("Activación automática desactivada.");return;}
         if(voiceChat!=null&&voiceChat.active()){toast("Cierra la conversación antes de activar la escucha.");return;}
-        if(!google.enabled()||centralEndpoint().isEmpty()){showPage(4);toast("Conecta Google Calendar y el servidor central.");return;}
-        if(!WakeService.supported(this)){updateWakeState("Este celular no tiene reconocimiento local disponible. Usa el chat normal.");return;}
+        if(!WakeService.supported(this)){updateWakeState("Modelo local no disponible. Usa el chat normal.");return;}
         showWakeSetup();
     }
     private void showWakeSetup(){
         if(wakeSetupShowing||isFinishing())return;wakeSetupShowing=true;
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("¿Activar el asistente permanentemente?")
-            .setMessage("Autoriza una sola vez para que TaxiReserva escuche la frase «Oye, "+assistantName()+"» desde otras apps, sin límite de 15 minutos. La escucha local utiliza el micrófono y una notificación permanente; puede aumentar el consumo de batería. No guardamos ni enviamos el audio de espera. Se pausa al bloquear la pantalla y se reanuda al desbloquear mientras el servicio siga activo. Puedes desactivarla en cualquier momento desde la notificación o Ajustes.")
+        LinearLayout options=vertical();options.setPadding(dp(20),dp(8),dp(20),dp(8));
+        add(options,text("Vosk escucha la frase «Oye, "+assistantName()+"» en el dispositivo, incluso desde otras apps, sin límite de 15 minutos. No guarda ni envía audio ambiental. Puede aumentar el consumo de batería. Siempre verás una notificación para detener la escucha.",14,INK,false));
+        CheckBox locked=new CheckBox(this);locked.setText("Permitir escucha también con pantalla apagada o bloqueada");locked.setTextColor(INK);locked.setChecked(false);add(options,locked);
+        add(options,text("Es opcional. Al detectar la frase con pantalla bloqueada, tendrás que desbloquear para conversar. No se muestran datos de agenda en la pantalla bloqueada.",12,MUTED,false));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Permiso de escucha continua").setView(options)
             .setNegativeButton("Ahora no",(d,w)->WakeService.setEnabled(this,false))
-            .setPositiveButton("Activar siempre",(d,w)->{WakeService.setEnabled(this,true);requestWakePermissions();}).create();
+            .setPositiveButton("Autorizar escucha",(d,w)->{prefs.edit().putBoolean("wake_locked",locked.isChecked()).apply();WakeService.setEnabled(this,true);requestWakePermissions();}).create();
         dialog.setOnDismissListener(d->{wakeSetupShowing=false;prefs.edit().putBoolean("wake_setup_seen",true).apply();});
         dialog.show();
     }
@@ -139,6 +141,14 @@ public class MainActivity extends Activity {
         if(!WakeService.notificationsAvailable(this)){updateWakeState("Habilita las notificaciones de TaxiReserva para utilizar la escucha.");return;}
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){updateWakeState("Permiso de micrófono no concedido.");return;}
         try{startForegroundService(new Intent(this,WakeService.class));updateWakeState("Preparando escucha local…");}catch(Exception e){updateWakeState("Android no permitió iniciar el servicio.");}
+    }
+    private void configureLockedWake(){
+        boolean current=WakeService.listenLocked(this);
+        new AlertDialog.Builder(this).setTitle("Escucha con pantalla bloqueada")
+            .setMessage(current?"¿Pausar el micrófono cuando bloquees la pantalla?":"¿Autorizar que el modelo local siga usando el micrófono aunque la pantalla esté apagada? Puede consumir batería. No guardamos ni enviamos audio ambiental; para conversar tendrás que desbloquear el teléfono.")
+            .setNegativeButton("Cancelar",null).setPositiveButton(current?"Pausar al bloquear":"Autorizar",(d,w)->{
+                prefs.edit().putBoolean("wake_locked",!current).apply();WakeService.stop(this);calendarHandler.postDelayed(restoreWake,900);
+            }).show();
     }
     private void configureWakeAutoOpen(){
         if(prefs.getBoolean("wake_auto_open",false)&&android.provider.Settings.canDrawOverlays(this)){
@@ -312,7 +322,8 @@ public class MainActivity extends Activity {
         wakeStatus=text(wakeIdle(),13,MUTED,false);add(identityCard,wakeStatus);
         add(identityCard,button("Activar / desactivar escucha permanente",GOLD,BG,this::toggleWake));
         add(identityCard,button("Configurar apertura automática sobre otras apps",BG,INK,this::configureWakeAutoOpen));
-        add(identityCard,text("Escucha local sin límite de 15 minutos. Se inicia al abrir TaxiReserva si la autorizaste, sigue desde otras apps y se pausa con la pantalla bloqueada. Android puede detenerla por batería o reinicio. La apertura automática depende del permiso y del sistema.",12,MUTED,false));
+        add(identityCard,button("Permiso de escucha con pantalla bloqueada",BG,INK,this::configureLockedWake));
+        add(identityCard,text("Modelo Vosk en español, sin temporizador. La escucha de pantalla bloqueada es opcional. Android puede detener el servicio por batería, reinicio o falta de permisos.",12,MUTED,false));
         LinearLayout connection=card("Calendario seleccionado");status=text("Selecciona el calendario donde guardarás las reservas.",14,INK,false);add(connection,status);
         add(connection,button("Seleccionar / cambiar calendario",GOLD,BG,this::chooseCalendar));
         add(connection,button("Sincronizar cuenta seleccionada",BG,INK,this::syncCalendar));add(connection,button("Ajustes de sincronización de Android",BG,INK,this::openSyncSettings));add(connection,button("Abrir Google Calendar",BG,INK,()->openUrl("https://calendar.google.com/calendar/")));

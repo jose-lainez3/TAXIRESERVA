@@ -182,7 +182,7 @@ final class VoiceBookingDialog {
                 public void onRmsChanged(float rms){if(attempt==listenGeneration){wave.level=Math.max(0f,Math.min(1f,(rms+2f)/12f));}}
                 public void onBufferReceived(byte[] buffer){}
                 public void onEndOfSpeech(){if(attempt==listenGeneration)state("Interpretando respuesta…");}
-                public void onPartialResults(Bundle results){}
+                public void onPartialResults(Bundle results){if(attempt==listenGeneration)state("Escuchando… puedes continuar hablando");}
                 public void onEvent(int eventType,Bundle params){}
                 public void onResults(Bundle results){
                     if(attempt!=listenGeneration||!active())return;
@@ -200,7 +200,7 @@ final class VoiceBookingDialog {
     private Intent recognitionIntent(){
         Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,"es-SV");i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,"es-US");i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,3);i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true);
         i.putExtra(RecognizerIntent.EXTRA_PROMPT,"TaxiReserva · habla ahora");return i;
     }
     private void stopNative(){
