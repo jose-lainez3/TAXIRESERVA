@@ -6,7 +6,7 @@ import android.os.*;
 import android.speech.*;
 import java.util.*;
 
-/** Explicit, bounded on-device standby owned by a microphone foreground service. */
+/** Opt-in on-device standby owned by a visible microphone foreground service. */
 final class WakeListener {
     interface Host {void state(String text,boolean active);void activated(String command);}
     private final Context activity;
@@ -15,9 +15,7 @@ final class WakeListener {
     private SpeechRecognizer recognizer;
     private boolean active;
     private int generation,failures;
-    private long deadline;
     private String name;
-    private static final long SESSION_MS=15*60*1000L;
     private static final String[] LANGUAGES={"es-SV","es-US","es-MX","es-ES","es"};
     private int languageIndex=0,misses=0;
     private Runnable watchdog;
@@ -27,14 +25,12 @@ final class WakeListener {
     void start(String requestedName){
         if(active)return;
         if(!supported()){host.state("Este dispositivo no ofrece reconocimiento local compatible. Usa el chat de voz normal.",false);return;}
-        name=WakePhrase.name(requestedName);active=true;failures=0;misses=0;languageIndex=0;deadline=SystemClock.elapsedRealtime()+SESSION_MS;
-        handler.postDelayed(()->stop("Modo de espera finalizado. Actívalo nuevamente cuando lo necesites."),SESSION_MS);
+        name=WakePhrase.name(requestedName);active=true;failures=0;misses=0;languageIndex=0;
         listen();
     }
     private void listen(){
         if(!active)return;
         if(Build.VERSION.SDK_INT<31){stop("El reconocimiento local necesita Android 12 o superior.");return;}
-        if(SystemClock.elapsedRealtime()>=deadline){stop("Modo de espera finalizado.");return;}
         release();
         final int turn=++generation;
         try{

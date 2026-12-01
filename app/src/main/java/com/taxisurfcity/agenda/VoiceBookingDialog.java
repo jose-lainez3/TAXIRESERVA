@@ -46,7 +46,7 @@ final class VoiceBookingDialog {
     private final TextView voiceState;
     private int generation=0;
     private String pendingSpeech="";
-    VoiceBookingDialog(Activity a,Host h,String assistantName,String initialRequest){
+    VoiceBookingDialog(Activity a,Host h,String assistantName,String initialRequest,Runnable onClosed){
         activity=a;host=h;dialog=new Dialog(a);
         LinearLayout root=new LinearLayout(a);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(16),dp(18),dp(12));root.setBackgroundColor(0xff10241f);
         LinearLayout heading=new LinearLayout(a);heading.setGravity(Gravity.CENTER_VERTICAL);
@@ -62,7 +62,7 @@ final class VoiceBookingDialog {
         LinearLayout controls=new LinearLayout(a);controls.setGravity(Gravity.CENTER_VERTICAL);
         input=new EditText(a);input.setSingleLine(false);input.setMaxLines(3);input.setTextColor(Color.WHITE);input.setHintTextColor(0xffb8cec5);input.setTextSize(14);input.setHint("Escribe si prefieres…");controls.addView(input,new LinearLayout.LayoutParams(0,-2,1));
         send=new Button(a);send.setText("Enviar");send.setAllCaps(false);send.setTextColor(0xffedc16b);send.setBackground(makeBg(0xff243e35,16));send.setOnClickListener(v->{String s=input.getText().toString().trim();if(!s.isEmpty()){input.setText("");stopNative();answer(s);}});LinearLayout.LayoutParams sendParams=new LinearLayout.LayoutParams(dp(80),dp(44));sendParams.leftMargin=dp(8);controls.addView(send,sendParams);root.addView(controls);
-        dialog.setContentView(root);dialog.setOnDismissListener(d->shutdown());dialog.show();
+        dialog.setContentView(root);dialog.setOnDismissListener(d->{shutdown();onClosed.run();});dialog.show();
         Window w=dialog.getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setLayout(-1,-1);w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);}
         String welcome;
         if(initialRequest!=null&&!initialRequest.trim().isEmpty()){

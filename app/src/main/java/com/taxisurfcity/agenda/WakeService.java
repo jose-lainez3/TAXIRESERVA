@@ -9,7 +9,7 @@ import android.os.*;
 import android.provider.Settings;
 import java.util.function.Consumer;
 
-/** User-started microphone foreground service. No boot or automatic restart. */
+/** Opt-in microphone foreground service. Pauses on lock; never starts from boot. */
 public final class WakeService extends Service {
     static final String OPEN="com.taxisurfcity.agenda.WAKE_OPEN";
     private static final String STOP="com.taxisurfcity.agenda.WAKE_STOP";
@@ -21,12 +21,46 @@ public final class WakeService extends Service {
     private static String pending;
     private static long pendingUntil;
     private WakeListener listener;
-    private boolean finishing,receiverRegistered;
+    private boolean finishing,receiverRegistered,pausedForLock;
     private NotificationManager notifications;
     private String name;
     private final BroadcastReceiver screenOff=new BroadcastReceiver(){
-        @Override public void onReceive(Context c,Intent i){if(Intent.ACTION_SCREEN_OFF.equals(i.getAction()))finish("Escucha desactivada al apagar la pantalla.");}
+        @Override public void onReceive(Context c,Intent i){
+            String action=i.getAction();
+            if(Intent.ACTION_SCREEN_OFF.equals(action)){pauseForLock();return;}
+            if(Intent.ACTION_USER_PRESENT.equals(action)||Intent.ACTION_SCREEN_ON.equals(action)){
+                if(pausedForLock&&!locked()&&enabled(WakeService.this)&&!finishing)resumeListener();
+            }
+        }
     };
+    private boolean locked(){
+        PowerManager p=getSystemService(PowerManager.class);KeyguardManager k=getSystemService(KeyguardManager.class);
+        return p==null||!p.isInteractive()||k==null||k.isKeyguardLocked();
+    }
+    static boolean enabled(Context c){return c.getSharedPreferences("agenda",MODE_PRIVATE).getBoolean("wake_persistent",false);}
+    static void setEnabled(Context c,boolean value){c.getSharedPreferences("agenda",MODE_PRIVATE).edit().putBoolean("wake_persistent",value).putBoolean("wake_setup_seen",true).apply();}
+    @android.annotation.SuppressLint("MissingPermission")
+    private void pauseForLock(){
+        if(finishing||pausedForLock)return;pausedForLock=true;
+        WakeListener old=listener;listener=null;if(old!=null)old.stop("Escucha pausada.");
+        pending=null;pendingUntil=0;
+        state("Escucha pausada con pantalla bloqueada. Se reanudará al desbloquear.",true);
+        if(notifications!=null)notifications.notify(LISTEN_ID,listeningNotification());
+    }
+    @android.annotation.SuppressLint("MissingPermission")
+    private void resumeListener(){
+        if(finishing||locked()||!enabled(this))return;
+        if(listener!=null&&listener.active())return;
+        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED||!notificationsAvailable(this)){finish("Permisos de escucha no disponibles.");return;}
+        pausedForLock=false;
+        state("Preparando escucha local…",true);
+        if(notifications!=null)notifications.notify(LISTEN_ID,listeningNotification());
+        listener=new WakeListener(this,new WakeListener.Host(){
+            public void state(String s,boolean active){if(finishing||pausedForLock)return;WakeService.state(s,active);if(!active){notifyStopped(s);finish(s);}}
+            public void activated(String command){detected(command);}
+        });
+        listener.start(name);
+    }
     static boolean active(){return running;}
     static String status(){return status;}
     static void observe(Consumer<String> o){observer=o;visible=o!=null;if(o!=null)o.accept(status);}
@@ -55,9 +89,9 @@ public final class WakeService extends Service {
         }
     }
     @Override public int onStartCommand(Intent i,int flags,int id){
-        if(i==null||STOP.equals(i.getAction())){finish("Escucha desactivada.");return START_NOT_STICKY;}
+        if(i==null||STOP.equals(i.getAction())){if(i!=null){setEnabled(this,false);pending=null;pendingUntil=0;}finish("Escucha desactivada.");return START_NOT_STICKY;}
         if(running||finishing)return START_NOT_STICKY;
-        if(!supported(this)||checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED||!notificationsAvailable(this)){
+        if(!enabled(this)||!supported(this)||checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED||!notificationsAvailable(this)){
             finish("Se requieren reconocimiento local, micrófono y notificaciones.");return START_NOT_STICKY;
         }
         if(notifications.getNotificationChannel(CHANNEL).getImportance()==NotificationManager.IMPORTANCE_NONE||notifications.getNotificationChannel(ALERT_CHANNEL).getImportance()==NotificationManager.IMPORTANCE_NONE){
@@ -68,18 +102,14 @@ public final class WakeService extends Service {
         try{
             if(Build.VERSION.SDK_INT>=29)startForeground(LISTEN_ID,listeningNotification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
             else startForeground(LISTEN_ID,listeningNotification());
-            if(Build.VERSION.SDK_INT>=33)registerReceiver(screenOff,new IntentFilter(Intent.ACTION_SCREEN_OFF),Context.RECEIVER_NOT_EXPORTED);
-            else registerReceiver(screenOff,new IntentFilter(Intent.ACTION_SCREEN_OFF));
+            IntentFilter screenEvents=new IntentFilter(Intent.ACTION_SCREEN_OFF);screenEvents.addAction(Intent.ACTION_SCREEN_ON);screenEvents.addAction(Intent.ACTION_USER_PRESENT);
+            if(Build.VERSION.SDK_INT>=33)registerReceiver(screenOff,screenEvents,Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(screenOff,screenEvents);
             receiverRegistered=true;
             PowerManager power=getSystemService(PowerManager.class);
             KeyguardManager keyguard=getSystemService(KeyguardManager.class);
             if(power==null||!power.isInteractive()||keyguard==null||keyguard.isKeyguardLocked()){finish("Desbloquea la pantalla para activar la escucha.");return START_NOT_STICKY;}
-            state("Preparando escucha local…",true);
-            listener=new WakeListener(this,new WakeListener.Host(){
-                public void state(String s,boolean active){if(finishing)return;WakeService.state(s,active);if(!active){notifyStopped(s);finish(s);}}
-                public void activated(String command){detected(command);}
-            });
-            listener.start(name);
+            resumeListener();
         }catch(Exception e){finish("Android impidió iniciar la escucha. Actívala desde TaxiReserva abierta.");}
         return START_NOT_STICKY;
     }
@@ -87,8 +117,8 @@ public final class WakeService extends Service {
     private PendingIntent openPending(){return PendingIntent.getActivity(this,7103,openIntent(),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);}
     private Notification listeningNotification(){
         PendingIntent stop=PendingIntent.getService(this,7104,new Intent(this,WakeService.class).setAction(STOP),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle(name+" · Micrófono activo")
-            .setContentText("Di «Hey, "+name+"» · hasta 15 minutos").setOngoing(true).setOnlyAlertOnce(true)
+        return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle(name+(pausedForLock?" · Escucha pausada":" · Micrófono activo"))
+            .setContentText(pausedForLock?"Se reanudará al desbloquear":"Di «Oye, "+name+"» · escucha habilitada").setOngoing(true).setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(openPending())
             .addAction(new Notification.Action.Builder(null,"Abrir chat",openPending()).build())
             .addAction(new Notification.Action.Builder(null,"Detener",stop).build()).build();
@@ -98,7 +128,7 @@ public final class WakeService extends Service {
         if(finishing)return;
         KeyguardManager keyguard=getSystemService(KeyguardManager.class);
         PowerManager power=getSystemService(PowerManager.class);
-        if(keyguard==null||keyguard.isKeyguardLocked()||power==null||!power.isInteractive()){finish("Escucha desactivada con pantalla bloqueada.");return;}
+        if(keyguard==null||keyguard.isKeyguardLocked()||power==null||!power.isInteractive()){pauseForLock();return;}
         pending=command;pendingUntil=SystemClock.elapsedRealtime()+120000L;
         if(notificationsAvailable(this)){
             Notification alert=new Notification.Builder(this,ALERT_CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now)
@@ -123,7 +153,7 @@ public final class WakeService extends Service {
         if(listener!=null){listener.stop(message);listener=null;}
         state(message,false);stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
     }
-    @Override public void onTaskRemoved(Intent root){finish("Escucha desactivada al cerrar TaxiReserva.");super.onTaskRemoved(root);}
+    @Override public void onTaskRemoved(Intent root){super.onTaskRemoved(root);}
     @Override public void onDestroy(){
         finishing=true;if(listener!=null){listener.stop("Escucha desactivada.");listener=null;}
         if(receiverRegistered){try{unregisterReceiver(screenOff);}catch(Exception ignored){}receiverRegistered=false;}

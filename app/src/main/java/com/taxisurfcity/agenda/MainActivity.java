@@ -62,7 +62,8 @@ public class MainActivity extends Activity {
     private VoiceBookingDialog voiceChat;
     private TextView wakeStatus,wakeHomeStatus,assistantLabel;
     private static final int WAKE_MIC=76;
-    private boolean pendingWakePermission=false;
+    private boolean pendingWakePermission=false,wakeSetupShowing=false,launchChatPending=false;
+    private final Runnable restoreWake=()->restoreWakeMode();
     private TextView centralStatus;
     private boolean googleBusy=false,googleForeground=false,googleReady=false,googleSaving=false;
     private long googleGeneration=0,googleReadAt=0;
@@ -76,21 +77,21 @@ public class MainActivity extends Activity {
     private void handleVoiceShortcut(Intent intent){
         if(intent==null)return;
         boolean wake=WakeService.OPEN.equals(intent.getAction());
-        if(wake){String command=WakeService.consume(this);intent.setAction(Intent.ACTION_MAIN);calendarHandler.postDelayed(()->{if(!isFinishing()&&!isDestroyed()&&googleForeground)openVoiceChat(command);},450);return;}
+        if(wake){String command=WakeService.consume(this);intent.setAction(Intent.ACTION_MAIN);launchChatPending=true;calendarHandler.postDelayed(()->{launchChatPending=false;if(!isFinishing()&&!isDestroyed()&&googleForeground)openVoiceChat(command);},450);return;}
         boolean shortcut="com.taxisurfcity.agenda.DICTATE".equals(intent.getAction());
-        boolean launch=Intent.ACTION_MAIN.equals(intent.getAction())&&prefs.getBoolean("voice_on_launch",true);
-        if(shortcut||launch){intent.setAction(Intent.ACTION_MAIN);calendarHandler.postDelayed(()->{if(!isFinishing()&&!isDestroyed()&&googleForeground)openVoiceChat();},450);}
+        boolean launch=Intent.ACTION_MAIN.equals(intent.getAction())&&prefs.getBoolean("voice_on_launch",true)&&!WakeService.enabled(this)&&prefs.getBoolean("wake_setup_seen",false);
+        if(shortcut||launch){intent.setAction(Intent.ACTION_MAIN);launchChatPending=true;calendarHandler.postDelayed(()->{launchChatPending=false;if(!isFinishing()&&!isDestroyed()&&googleForeground)openVoiceChat();},450);}
     }
-    @Override protected void onDestroy(){WakeService.observe(null);if(voiceChat!=null)voiceChat.close();super.onDestroy();}
+    @Override protected void onDestroy(){googleForeground=false;calendarHandler.removeCallbacks(restoreWake);WakeService.observe(null);if(voiceChat!=null)voiceChat.close();super.onDestroy();}
     private void openVoiceChat(){openVoiceChat("");}
     private void openVoiceChat(String initialRequest){
         WakeService.stop(this);
         if(voiceChat!=null&&voiceChat.active())return;
         if(!google.enabled()||centralEndpoint().isEmpty()){showPage(4);toast("Conecta Google Calendar y el servidor central para reservar por voz.");return;}
-        voiceChat=new VoiceBookingDialog(this,this::submitVoiceBooking,assistantName(),initialRequest);
+        voiceChat=new VoiceBookingDialog(this,this::submitVoiceBooking,assistantName(),initialRequest,()->{voiceChat=null;calendarHandler.removeCallbacks(restoreWake);calendarHandler.postDelayed(restoreWake,700);});
     }
     private String assistantName(){return WakePhrase.name(prefs.getString("assistant_name",WakePhrase.DEFAULT_NAME));}
-    private String wakeIdle(){return "Escucha desactivada · di «Hey, "+assistantName()+"» cuando la actives.";}
+    private String wakeIdle(){return WakeService.enabled(this)?"Activación automática habilitada · esperando permisos o inicio.":"Escucha desactivada · activa el modo permanente una sola vez.";}
     private void updateWakeState(String s){if(wakeStatus!=null)wakeStatus.setText(s);if(wakeHomeStatus!=null)wakeHomeStatus.setText(s);}
     private void chooseAssistantName(){
         EditText name=field("Nombre del asistente",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_WORDS);
@@ -101,17 +102,31 @@ public class MainActivity extends Activity {
             String raw=val(name);if(!WakePhrase.validName(raw)){name.setError("Usa entre 2 y 32 caracteres, letras, números y espacios.");return;}
             WakeService.stop(this);prefs.edit().putString("assistant_name",WakePhrase.name(raw)).apply();
             if(assistantLabel!=null)assistantLabel.setText("Frase de activación: Hey, "+assistantName());
-            updateWakeState(wakeIdle());dialog.dismiss();toast("Nombre actualizado.");
+            updateWakeState(wakeIdle());dialog.dismiss();toast("Nombre actualizado.");calendarHandler.postDelayed(restoreWake,700);
         }));dialog.show();
     }
+    private void restoreWakeMode(){
+        if(!googleForeground||isFinishing()||isDestroyed()||launchChatPending||pendingWakePermission||wakeSetupShowing||(voiceChat!=null&&voiceChat.active()))return;
+        if(!google.enabled()||centralEndpoint().isEmpty()||!WakeService.supported(this))return;
+        if(WakeService.enabled(this)){
+            if(!WakeService.active())startWakeService();
+        }else if(!prefs.getBoolean("wake_setup_seen",false))showWakeSetup();
+    }
     private void toggleWake(){
-        if(WakeService.active()){WakeService.stop(this);updateWakeState("Deteniendo escucha…");return;}
+        if(WakeService.enabled(this)){WakeService.setEnabled(this,false);WakeService.stop(this);updateWakeState("Activación automática desactivada.");return;}
         if(voiceChat!=null&&voiceChat.active()){toast("Cierra la conversación antes de activar la escucha.");return;}
         if(!google.enabled()||centralEndpoint().isEmpty()){showPage(4);toast("Conecta Google Calendar y el servidor central.");return;}
         if(!WakeService.supported(this)){updateWakeState("Este celular no tiene reconocimiento local disponible. Usa el chat normal.");return;}
-        new AlertDialog.Builder(this).setTitle("Activar escucha desde otras apps")
-            .setMessage("El micrófono escuchará localmente durante un máximo de 15 minutos aunque cambies de aplicación. Verás una notificación para detenerlo. TaxiReserva no guarda ni envía el audio de esta espera. Se detiene al apagar la pantalla, detectar la frase, cerrar la app desde recientes o al vencer el tiempo. Di «Hey, "+assistantName()+"».")
-            .setNegativeButton("Cancelar",null).setPositiveButton("Activar",(d,w)->requestWakePermissions()).show();
+        showWakeSetup();
+    }
+    private void showWakeSetup(){
+        if(wakeSetupShowing||isFinishing())return;wakeSetupShowing=true;
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("¿Activar el asistente permanentemente?")
+            .setMessage("Autoriza una sola vez para que TaxiReserva escuche la frase «Oye, "+assistantName()+"» desde otras apps, sin límite de 15 minutos. La escucha local utiliza el micrófono y una notificación permanente; puede aumentar el consumo de batería. No guardamos ni enviamos el audio de espera. Se pausa al bloquear la pantalla y se reanuda al desbloquear mientras el servicio siga activo. Puedes desactivarla en cualquier momento desde la notificación o Ajustes.")
+            .setNegativeButton("Ahora no",(d,w)->WakeService.setEnabled(this,false))
+            .setPositiveButton("Activar siempre",(d,w)->{WakeService.setEnabled(this,true);requestWakePermissions();}).create();
+        dialog.setOnDismissListener(d->{wakeSetupShowing=false;prefs.edit().putBoolean("wake_setup_seen",true).apply();});
+        dialog.show();
     }
     private void requestWakePermissions(){
         ArrayList<String> permissions=new ArrayList<>();
@@ -121,7 +136,7 @@ public class MainActivity extends Activity {
         else startWakeService();
     }
     private void startWakeService(){
-        if(!googleForeground||isFinishing()||isDestroyed()){updateWakeState("Activa la escucha con TaxiReserva visible.");return;}
+        if(!WakeService.enabled(this)||WakeService.active()||!googleForeground||isFinishing()||isDestroyed()||(voiceChat!=null&&voiceChat.active()))return;
         if(!WakeService.notificationsAvailable(this)){updateWakeState("Habilita las notificaciones de TaxiReserva para utilizar la escucha.");return;}
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){updateWakeState("Permiso de micrófono no concedido.");return;}
         try{startForegroundService(new Intent(this,WakeService.class));updateWakeState("Preparando escucha local…");}catch(Exception e){updateWakeState("Android no permitió iniciar el servicio.");}
@@ -163,8 +178,8 @@ public class MainActivity extends Activity {
             public void ok(JSONObject j){googleSaving=false;prefs.edit().remove(key).apply();if(gen!=googleGeneration){chat.finish("La reserva fue confirmada, pero cambió la cuenta activa. Revisa Google Calendar.");return;}chat.finish("Reserva confirmada. "+conflictTitle(title)+". "+stamp(a)+" a "+stamp(b)+". Se ha guardado en Google Calendar. "+GoogleCalendar.reminderMessage(j));refreshGoogle(false);}
         });
     }
-    @Override protected void onResume(){ super.onResume(); googleForeground=true;WakeService.observe(this::updateWakeState);if(voiceChat!=null)voiceChat.resumed();if(status!=null&&hasPerms()&&!google.enabled()){loadCalendars();observeCalendar();requestCalendarSync(selectedCalendar(),false);} if(google.enabled()){refreshGoogle(false);calendarHandler.removeCallbacks(googleTick);calendarHandler.postDelayed(googleTick,10000);} if(updates!=null)updates.resume(); }
-    @Override protected void onPause(){googleForeground=false;WakeService.observe(null);if(voiceChat!=null)voiceChat.paused();calendarHandler.removeCallbacks(googleTick);if(updates!=null)updates.pause();calendarHandler.removeCallbacks(reload);calendarHandler.removeCallbacks(calendarTick);if(observing){getContentResolver().unregisterContentObserver(calendarObserver);observing=false;}super.onPause();}
+    @Override protected void onResume(){ super.onResume(); googleForeground=true;WakeService.observe(this::updateWakeState);calendarHandler.removeCallbacks(restoreWake);calendarHandler.postDelayed(restoreWake,1100);if(voiceChat!=null)voiceChat.resumed();if(status!=null&&hasPerms()&&!google.enabled()){loadCalendars();observeCalendar();requestCalendarSync(selectedCalendar(),false);} if(google.enabled()){refreshGoogle(false);calendarHandler.removeCallbacks(googleTick);calendarHandler.postDelayed(googleTick,10000);} if(updates!=null)updates.resume(); }
+    @Override protected void onPause(){googleForeground=false;calendarHandler.removeCallbacks(restoreWake);WakeService.observe(null);if(voiceChat!=null)voiceChat.paused();calendarHandler.removeCallbacks(googleTick);if(updates!=null)updates.pause();calendarHandler.removeCallbacks(reload);calendarHandler.removeCallbacks(calendarTick);if(observing){getContentResolver().unregisterContentObserver(calendarObserver);observing=false;}super.onPause();}
     private void observeCalendar(){if(!hasPerms()||observing)return;try{getContentResolver().registerContentObserver(Events.CONTENT_URI,true,calendarObserver);getContentResolver().registerContentObserver(CalendarContract.CONTENT_URI,true,calendarObserver);observing=true;}catch(Exception e){getContentResolver().unregisterContentObserver(calendarObserver);}calendarHandler.removeCallbacks(calendarTick);calendarHandler.postDelayed(calendarTick,30000);}
     private Cal selectedCalendar(){for(Cal c:choices)if(c.id==selected)return c;return null;}
     private boolean remote(Cal c){return c!=null&&c.synced&&c.account!=null&&!c.account.isEmpty()&&c.type!=null&&!c.type.isEmpty()&&!"LOCAL".equalsIgnoreCase(c.type);}
@@ -234,7 +249,7 @@ public class MainActivity extends Activity {
         metric(metrics,countToday,"Viajes");metric(metrics,countPending,"Pendientes");metric(metrics,incomeToday,"Ingresos previstos");add(summary,metrics);add(body,summary);
         LinearLayout hero=vertical();hero.setGravity(android.view.Gravity.CENTER_HORIZONTAL);hero.setBackground(bg(CARD,18));hero.setPadding(dp(13),dp(16),dp(13),dp(12));hero.addView(symbol("gemini",GOLD,78));space(hero,8);
         TextView title=text("Asistente Gemini",17,INK,true);center(title);add(hero,title);TextView subtitle=text("¿Qué viaje quieres agendar?",14,MUTED,false);center(subtitle);add(hero,subtitle);
-        LinearLayout speak=horizontal();speak.setGravity(android.view.Gravity.CENTER);speak.setBackground(bg(GOLD,28));speak.setMinimumHeight(dp(52));speak.addView(symbol("mic",BG,20));TextView speakText=text("Hablar con el asistente",16,BG,true);speakText.setPadding(dp(8),0,0,0);speak.addView(speakText);speak.setContentDescription("Hablar con el asistente de reservas");speak.setOnClickListener(v->openVoiceChat());add(hero,speak);wakeHomeStatus=text(wakeIdle(),12,MUTED,false);add(hero,wakeHomeStatus);add(hero,button("Activar / detener frase de voz",BG,INK,this::toggleWake));add(hero,button("Abrir Gemini del celular",BG,INK,this::openAssistant));add(body,hero);
+        LinearLayout speak=horizontal();speak.setGravity(android.view.Gravity.CENTER);speak.setBackground(bg(GOLD,28));speak.setMinimumHeight(dp(52));speak.addView(symbol("mic",BG,20));TextView speakText=text("Hablar con el asistente",16,BG,true);speakText.setPadding(dp(8),0,0,0);speak.addView(speakText);speak.setContentDescription("Hablar con el asistente de reservas");speak.setOnClickListener(v->openVoiceChat());add(hero,speak);wakeHomeStatus=text(wakeIdle(),12,MUTED,false);add(hero,wakeHomeStatus);add(hero,button("Activar / desactivar asistente permanente",BG,INK,this::toggleWake));add(hero,button("Abrir Gemini del celular",BG,INK,this::openAssistant));add(body,hero);
         LinearLayout upcomingHeader=horizontal();TextView upcomingTitle=text("Próximos viajes",17,INK,true);weight(upcomingHeader,upcomingTitle);labelLink(upcomingHeader,"Ver agenda",()->showPage(1));add(body,upcomingHeader);homeAgenda=vertical();add(body,homeAgenda);
         body=pages[1];add(body,text("Agenda",24,INK,true));add(body,text("Eventos de los próximos 30 días. Puedes mostrar todos los calendarios visibles o solo el seleccionado.",14,MUTED,false));agendaCalendar=calendarShortcut("Calendario seleccionado");calendarScope=new Switch(this);calendarScope.setText("Mostrar todos los calendarios visibles");calendarScope.setTextColor(INK);calendarScope.setChecked(allCalendars);calendarScope.setOnCheckedChangeListener((v,checked)->{allCalendars=checked;prefs.edit().putBoolean("allCalendars",checked).apply();calendarStatus();refreshAgenda();});add(body,calendarScope);add(body,button("Sincronizar calendario",GOLD,BG,this::syncCalendar));add(body,button("Abrir calendario del celular",GREEN,INK,this::openPhoneCalendar));syncState=text("Sin lectura reciente",12,MUTED,false);add(body,syncState);agenda=vertical();add(body,agenda);
         body=pages[2];add(body,text("Asistente Gemini",24,INK,true));
@@ -248,9 +263,9 @@ public class MainActivity extends Activity {
         assistantLabel=text("Frase de activación: Hey, "+assistantName(),15,GOLD,true);add(identityCard,assistantLabel);
         add(identityCard,button("Cambiar nombre del asistente",BG,INK,this::chooseAssistantName));
         wakeStatus=text(wakeIdle(),13,MUTED,false);add(identityCard,wakeStatus);
-        add(identityCard,button("Activar / detener escucha local",GOLD,BG,this::toggleWake));
+        add(identityCard,button("Activar / desactivar escucha permanente",GOLD,BG,this::toggleWake));
         add(identityCard,button("Configurar apertura automática sobre otras apps",BG,INK,this::configureWakeAutoOpen));
-        add(identityCard,text("Modo experimental: escucha local hasta 15 minutos, incluso desde otras apps, con notificación permanente. Se detiene al apagar la pantalla. La apertura automática depende del permiso y del sistema.",12,MUTED,false));
+        add(identityCard,text("Escucha local sin límite de 15 minutos. Se inicia al abrir TaxiReserva si la autorizaste, sigue desde otras apps y se pausa con la pantalla bloqueada. Android puede detenerla por batería o reinicio. La apertura automática depende del permiso y del sistema.",12,MUTED,false));
         LinearLayout connection=card("Calendario seleccionado");status=text("Selecciona el calendario donde guardarás las reservas.",14,INK,false);add(connection,status);
         add(connection,button("Seleccionar / cambiar calendario",GOLD,BG,this::chooseCalendar));
         add(connection,button("Sincronizar cuenta seleccionada",BG,INK,this::syncCalendar));add(connection,button("Ajustes de sincronización de Android",BG,INK,this::openSyncSettings));add(connection,button("Abrir Google Calendar",BG,INK,()->openUrl("https://calendar.google.com/calendar/")));
@@ -289,7 +304,7 @@ public class MainActivity extends Activity {
     private boolean hasPerms(){return checkSelfPermission(Manifest.permission.READ_CALENDAR)==PackageManager.PERMISSION_GRANTED&&checkSelfPermission(Manifest.permission.WRITE_CALENDAR)==PackageManager.PERMISSION_GRANTED;}
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){
         super.onRequestPermissionsResult(r,p,g);
-        if(r==WAKE_MIC){boolean wanted=pendingWakePermission;pendingWakePermission=false;if(wanted)calendarHandler.postDelayed(this::startWakeService,500);return;}
+        if(r==WAKE_MIC){boolean wanted=pendingWakePermission;pendingWakePermission=false;if(wanted){boolean granted=checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED&&WakeService.notificationsAvailable(this);if(granted)calendarHandler.postDelayed(this::startWakeService,500);else {WakeService.setEnabled(this,false);updateWakeState("Permisos no concedidos. Activa el modo nuevamente si deseas usarlo.");}}return;}
         if(r==VoiceBookingDialog.MICROPHONE_PERMISSION){if(voiceChat!=null)voiceChat.permissionResult(g);return;}
         if(r!=PERMS)return;
         boolean open=openSelectorAfterPermission;openSelectorAfterPermission=false;
