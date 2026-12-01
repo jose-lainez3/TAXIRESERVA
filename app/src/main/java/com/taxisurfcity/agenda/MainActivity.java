@@ -60,6 +60,7 @@ public class MainActivity extends Activity {
     private UpdateManager updates;
     private GoogleCalendar google;
     private VoiceBookingDialog voiceChat;
+    private VoiceSettings voiceSettings;
     private TextView wakeStatus,wakeHomeStatus,assistantLabel;
     private static final int WAKE_MIC=76;
     private boolean pendingWakePermission=false,wakeSetupShowing=false,launchChatPending=false;
@@ -82,12 +83,18 @@ public class MainActivity extends Activity {
         boolean launch=Intent.ACTION_MAIN.equals(intent.getAction())&&prefs.getBoolean("voice_on_launch",true)&&!WakeService.enabled(this)&&prefs.getBoolean("wake_setup_seen",false);
         if(shortcut||launch){intent.setAction(Intent.ACTION_MAIN);launchChatPending=true;calendarHandler.postDelayed(()->{launchChatPending=false;if(!isFinishing()&&!isDestroyed()&&googleForeground)openVoiceChat();},450);}
     }
-    @Override protected void onDestroy(){googleForeground=false;calendarHandler.removeCallbacks(restoreWake);WakeService.observe(null);if(voiceChat!=null)voiceChat.close();super.onDestroy();}
+    @Override protected void onDestroy(){googleForeground=false;calendarHandler.removeCallbacks(restoreWake);WakeService.observe(null);if(voiceChat!=null)voiceChat.close();if(voiceSettings!=null)voiceSettings.close();super.onDestroy();}
     private void openVoiceChat(){openVoiceChat("");}
     private void openVoiceChat(String initialRequest){
+        if(voiceSettings!=null)return;
         WakeService.stop(this);
         if(voiceChat!=null&&voiceChat.active())return;
         voiceChat=new VoiceBookingDialog(this,new VoiceBookingDialog.Host(){public void submit(VoiceBookingDialog chat,VoiceBookingFlow flow){submitVoiceBooking(chat,flow);}public void query(VoiceBookingDialog chat,AgendaAssistant.Query q,String text){queryAssistant(chat,q,text);}},assistantName(),initialRequest,()->{voiceChat=null;calendarHandler.removeCallbacks(restoreWake);calendarHandler.postDelayed(restoreWake,700);});
+    }
+    private void openVoiceSettings(){
+        if(voiceSettings!=null||(voiceChat!=null&&voiceChat.active()))return;
+        WakeService.stop(this);calendarHandler.removeCallbacks(restoreWake);
+        voiceSettings=new VoiceSettings(this,()->{voiceSettings=null;calendarHandler.removeCallbacks(restoreWake);if(googleForeground&&!isDestroyed()&&!isFinishing())calendarHandler.postDelayed(restoreWake,700);});
     }
     private String assistantName(){return WakePhrase.name(prefs.getString("assistant_name",WakePhrase.DEFAULT_NAME));}
     private String wakeIdle(){return WakeService.enabled(this)?"Activación automática habilitada · esperando permisos o inicio.":"Escucha desactivada · activa el modo permanente una sola vez.";}
@@ -105,7 +112,7 @@ public class MainActivity extends Activity {
         }));dialog.show();
     }
     private void restoreWakeMode(){
-        if(!googleForeground||isFinishing()||isDestroyed()||launchChatPending||pendingWakePermission||wakeSetupShowing||(voiceChat!=null&&voiceChat.active()))return;
+        if(!googleForeground||isFinishing()||isDestroyed()||launchChatPending||pendingWakePermission||wakeSetupShowing||voiceSettings!=null||(voiceChat!=null&&voiceChat.active()))return;
         if(!WakeService.supported(this))return;
         if(WakeService.enabled(this)){
             if(!WakeService.active())startWakeService();
@@ -338,6 +345,7 @@ public class MainActivity extends Activity {
         LinearLayout identityCard=card("Identidad y activación por voz");
         assistantLabel=text("Frase de activación: Hey, "+assistantName(),15,GOLD,true);add(identityCard,assistantLabel);
         add(identityCard,button("Cambiar nombre del asistente",BG,INK,this::chooseAssistantName));
+        add(identityCard,button("Cambiar voz del asistente",GOLD,BG,this::openVoiceSettings));
         wakeStatus=text(wakeIdle(),13,MUTED,false);add(identityCard,wakeStatus);
         add(identityCard,button("Activar / desactivar escucha permanente",GOLD,BG,this::toggleWake));
         add(identityCard,button("Configurar apertura automática sobre otras apps",BG,INK,this::configureWakeAutoOpen));
