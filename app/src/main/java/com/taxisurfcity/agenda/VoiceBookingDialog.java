@@ -32,6 +32,8 @@ final class VoiceBookingDialog {
     private VoiceBookingFlow flow=new VoiceBookingFlow();
     private AgendaAssistant.Query previousQuery;
     private boolean querying=false;
+    private final org.json.JSONArray generalHistory=new org.json.JSONArray();
+    private boolean cloudAllowed=false;
     private final String assistantName;
     private final Dialog dialog;
     private final LinearLayout messages;
@@ -101,8 +103,9 @@ final class VoiceBookingDialog {
         if(closed)return;voiceState.setText(text);
         boolean hearing=text.startsWith("Escuchando")||text.startsWith("Activando")||text.startsWith("Volviendo");
         boolean speaking=text.startsWith("Asistente hablando");
-        wave.mode=hearing?1:speaking?2:0;wave.invalidate();mic.invalidate();
-        voiceHint.setText(hearing?"No necesitas pulsar ningún botón.":speaking?"El micrófono se activará al terminar.":flow.step==VoiceBookingFlow.Step.FINISHED?"Puedes cerrar esta conversación.":querying?"Consultando información…":flow.step==VoiceBookingFlow.Step.SAVING?"Validando el horario de tu viaje.":"Pulsa el micrófono o escribe para continuar.");
+        boolean thinking=text.startsWith("Analizando")||text.startsWith("Consultando");
+        wave.mode=hearing?1:speaking?2:thinking?3:0;wave.invalidate();mic.invalidate();
+        voiceHint.setText(thinking?"Estoy preparando una respuesta. El micrófono está pausado.":hearing?"No necesitas pulsar ningún botón.":speaking?"El micrófono se activará al terminar.":flow.step==VoiceBookingFlow.Step.FINISHED?"Puedes cerrar esta conversación.":querying?"Consultando información…":flow.step==VoiceBookingFlow.Step.SAVING?"Validando el horario de tu viaje.":"Pulsa el micrófono o escribe para continuar.");
     }
     private GradientDrawable makeBg(int color,int radius){GradientDrawable shape=new GradientDrawable();shape.setColor(color);shape.setCornerRadius(dp(radius));return shape;}
     private final class VoiceWave extends View {
@@ -113,7 +116,7 @@ final class VoiceBookingDialog {
         @Override protected void onDraw(Canvas canvas){
             super.onDraw(canvas);
             float spacing=getWidth()/16f,center=getHeight()/2f,now=SystemClock.uptimeMillis()/260f;
-            paint.setColor(0xffedc16b);paint.setAlpha(mode==0?100:255);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeWidth(dp(4));
+            paint.setColor(0xffedc16b);paint.setAlpha(mode==0?100:mode==3?165:255);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeWidth(dp(4));
             for(int i=0;i<bars.length;i++){
                 float pulse=mode==0?.36f:(.76f+.24f*(float)Math.sin(now+i*.67f))*(mode==1?.65f+.35f*level:1f);
                 float half=Math.max(dp(2),bars[i]*getHeight()*.39f*pulse);
@@ -250,13 +253,14 @@ final class VoiceBookingDialog {
         LocalDateTime now=LocalDateTime.now(zone);
         String n=AgendaAssistant.norm(s);
         if(n.matches("gracias|no gracias|nada mas|eso es todo|cerrar|salir")){dialog.dismiss();return;}
+        if(n.matches("olvida la conversacion|borra el contexto|desactiva la ia externa")){while(generalHistory.length()>0)generalHistory.remove(0);cloudAllowed=false;queryResult("He borrado el contexto temporal de esta sesión y desactivado el permiso de IA externa.");return;}
         boolean drafting=flow.step!=VoiceBookingFlow.Step.REQUEST;
         AgendaAssistant.Query q=AgendaAssistant.parse(s,now,previousQuery,drafting);
         if(!drafting&&q!=null&&q.kind==AgendaAssistant.Kind.GENERAL&&AgendaAssistant.booking(s,now.toLocalDate()))q=null;
         if(q!=null){
             if(q.calendar())previousQuery=q;
             if(!q.calendar()&&q.kind!=AgendaAssistant.Kind.GENERAL){queryResult(AgendaAssistant.local(q,now,assistantName));return;}
-            querying=true;mic.setEnabled(false);send.setEnabled(false);state("Consultando…");host.query(this,q,s);return;
+            querying=true;mic.setEnabled(false);send.setEnabled(false);state(q.kind==AgendaAssistant.Kind.GENERAL?"Analizando tu pregunta…":"Consultando agenda…");host.query(this,q,s);return;
         }
         if(!drafting&&!AgendaAssistant.booking(s,now.toLocalDate())){
             ask("Dime qué quieres consultar o indica los datos del viaje. "+AgendaAssistant.HELP,true);return;
@@ -269,6 +273,20 @@ final class VoiceBookingDialog {
     void conflict(String detail){if(!active())return;flow.conflict();mic.setEnabled(true);send.setEnabled(true);ask("No puedo agendar ese horario. "+detail.trim().replace("\n• "," ").replace("• ","")+" Elige otro horario. "+flow.prompt(),true);}
     void retry(String msg){if(!active())return;flow.retryConfirmation();mic.setEnabled(true);send.setEnabled(true);ask(msg+" "+flow.prompt(),true);}
     void finish(String msg){if(!active())return;flow=new VoiceBookingFlow();mic.setEnabled(true);send.setEnabled(true);ask(msg+" ¿Quieres consultar algo más?",true);}
+    boolean cloudAllowed(){return cloudAllowed;}
+    void allowCloud(){cloudAllowed=true;}
+    org.json.JSONArray cloudHistory(){
+        try{return new org.json.JSONArray(generalHistory.toString());}catch(Exception e){return new org.json.JSONArray();}
+    }
+    void generalResult(String question,String answer){
+        if(!active())return;
+        try{
+            while(generalHistory.length()>=6){generalHistory.remove(0);generalHistory.remove(0);}
+            generalHistory.put(new org.json.JSONObject().put("role","user").put("text",question.substring(0,Math.min(1200,question.length()))));
+            generalHistory.put(new org.json.JSONObject().put("role","assistant").put("text",answer.substring(0,Math.min(1400,answer.length()))));
+        }catch(Exception ignored){}
+        queryResult(answer);
+    }
     void queryResult(String message){
         if(!active())return;querying=false;mic.setEnabled(true);send.setEnabled(true);
         String next=flow.step==VoiceBookingFlow.Step.REQUEST?" ¿Algo más?":" Continuemos con la reserva. "+flow.prompt();

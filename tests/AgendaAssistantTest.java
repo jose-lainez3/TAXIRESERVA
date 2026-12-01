@@ -6,7 +6,8 @@ public class AgendaAssistantTest {
     public static void main(String[] args){
         LocalDateTime now=LocalDateTime.of(2026,11,30,12,0);
         AgendaAssistant.Query q=AgendaAssistant.parse("Qué taxis tengo agendados mañana",now,null,false);
-        check(q.kind==AgendaAssistant.Kind.LIST);check(q.from.toLocalDate().equals(now.toLocalDate().plusDays(1)));
+        check(q.kind==AgendaAssistant.Kind.LIST);
+        AgendaAssistant.Query total=AgendaAssistant.parse("cuánto dinero sería en total",now,q,false);check(total.kind==AgendaAssistant.Kind.INCOME&&total.from.equals(q.from)&&total.to.equals(q.to));check(q.from.toLocalDate().equals(now.toLocalDate().plusDays(1)));
         AgendaAssistant.Query next=AgendaAssistant.parse("y pasado mañana",now,q,false);check(next.kind==q.kind);check(next.from.toLocalDate().equals(now.toLocalDate().plusDays(2)));
         check(AgendaAssistant.parse("cuántos viajes tengo esta semana",now,null,false).kind==AgendaAssistant.Kind.COUNT);
         check(AgendaAssistant.parse("cuál es mi próximo viaje",now,null,false).kind==AgendaAssistant.Kind.NEXT);

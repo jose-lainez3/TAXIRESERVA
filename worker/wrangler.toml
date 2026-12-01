@@ -1,3 +1,9 @@
 name = "taxireserva-ai"
 main = "index.mjs"
 compatibility_date = "2025-10-01"
+
+[ai]
+binding = "AI"
+
+[vars]
+AI_PROVIDER = "cloudflare"

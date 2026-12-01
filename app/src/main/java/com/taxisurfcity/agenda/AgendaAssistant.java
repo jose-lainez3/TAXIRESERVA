@@ -51,6 +51,10 @@ final class AgendaAssistant {
         boolean next=has(n,"proximo|proxima|siguiente");
         boolean follow=previous!=null&&previous.calendar()&&n.matches("^(?:y\\s+)?(?:para\\s+)?(?:hoy|manana|pasado manana|ayer|esta semana|la proxima semana|proxima semana|este mes|el proximo mes|proximo mes|\\d{1,2} de [a-z]+(?: de \\d{4})?)(?:\\s*)$");
         Kind k;
+        if(previous!=null&&previous.calendar()&&!drafting&&!has(n,"hoy|manana|ayer|semana|mes")&&TripParser.parse(raw,now.toLocalDate()).date==null){
+            Kind derived=cash?Kind.INCOME:passengers?Kind.PASSENGERS:n.matches("^(?:y )?(?:cuantos|cuantas|cuantos son|cuantas son|cuantos en total|cuantas en total)(?: viajes| reservas| taxis)?$")?Kind.COUNT:null;
+            if(derived!=null&&previous.kind!=Kind.FREE)return new Query(derived,previous.from,previous.to,previous.label,previous.filter);
+        }
         if(has(n,"eliminar|borrar|cancelar|modificar|reprogramar")&&travel)return simple(Kind.UNSUPPORTED);
         if(follow)k=previous.kind;
         else if(free)k=Kind.FREE;

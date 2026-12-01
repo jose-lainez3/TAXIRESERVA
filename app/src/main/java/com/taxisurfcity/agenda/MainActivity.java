@@ -191,26 +191,31 @@ public class MainActivity extends Activity {
         if(endpoint.isEmpty()||token.isEmpty()){chat.queryResult("Todavía no tengo un modelo de conocimiento general conectado. "+AgendaAssistant.HELP+" Puedes configurar la IA opcional en Ajustes.");return;}
         try{java.net.URI uri=new java.net.URI(endpoint);if(!"https".equalsIgnoreCase(uri.getScheme())||uri.getHost()==null||uri.getUserInfo()!=null)throw new Exception();}catch(Exception e){chat.queryResult("La dirección de la IA debe ser HTTPS válida.");return;}
         if(question.length()>2000){chat.queryResult("La pregunta es demasiado larga. Intenta resumirla.");return;}
-        AlertDialog consent=new AlertDialog.Builder(this).setTitle("Consultar IA externa")
-            .setMessage("Se enviará solamente esta pregunta al servidor de IA configurado y a su proveedor. No se enviará tu calendario ni credenciales de Google. La IA no puede guardar ni modificar reservas. El proveedor puede aplicar límites o cargos.")
-            .setNegativeButton("Cancelar",(a,b)->chat.queryResult("Consulta externa cancelada."))
-            .setPositiveButton("Consultar",(a,b)->{
-                new Thread(()->{
-                    HttpURLConnection c=null;
-                    try{
-                        c=(HttpURLConnection)new URL(endpoint).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(12000);c.setReadTimeout(35000);c.setRequestMethod("POST");c.setDoOutput(true);
-                        c.setRequestProperty("Authorization","Bearer "+token);c.setRequestProperty("Content-Type","application/json");
-                        JSONObject req=new JSONObject().put("mode","chat").put("message",question);
-                        try(OutputStream out=c.getOutputStream()){out.write(req.toString().getBytes(StandardCharsets.UTF_8));}
-                        int code=c.getResponseCode();if(code!=200)throw new IOException("HTTP "+code);
-                        StringBuilder raw=new StringBuilder();try(BufferedReader reader=new BufferedReader(new InputStreamReader(c.getInputStream(),StandardCharsets.UTF_8))){String line;while((line=reader.readLine())!=null){raw.append(line);if(raw.length()>24000)throw new IOException();}}
-                        JSONObject result=new JSONObject(raw.toString());if(!"answer".equals(result.optString("status"))||result.optString("answer").trim().isEmpty())throw new IOException();
-                        String answer=result.optString("answer");runOnUiThread(()->chat.queryResult("IA externa: "+answer));
-                    }catch(Exception e){runOnUiThread(()->chat.queryResult("No pude obtener una respuesta de la IA externa. Comprueba su configuración y disponibilidad."));}
-                    finally{if(c!=null)c.disconnect();}
-                },"Assistant-general-query").start();
-            }).create();
-        consent.setOnCancelListener(a->chat.queryResult("Consulta externa cancelada."));consent.show();
+        if(chat.cloudAllowed()){sendGeneralQuestion(chat,question,endpoint,token);return;}
+        AlertDialog consent=new AlertDialog.Builder(this).setTitle("Autorizar IA externa")
+            .setMessage("Para responder preguntas generales se enviará el texto de tu consulta y hasta tres intercambios previos de IA externa al servidor configurado. Nunca se adjunta la agenda ni tus credenciales de Google. No se enviará audio ambiental. Evita datos personales innecesarios. El proveedor puede aplicar cuotas o cargos. Puedes autorizar solo esta pregunta o toda esta conversación.")
+            .setNegativeButton("Cancelar",(x,y)->chat.queryResult("Consulta externa cancelada."))
+            .setNeutralButton("Solo esta vez",(x,y)->sendGeneralQuestion(chat,question,endpoint,token))
+            .setPositiveButton("Durante este chat",(x,y)->{chat.allowCloud();sendGeneralQuestion(chat,question,endpoint,token);}).create();
+        consent.setOnCancelListener(x->chat.queryResult("Consulta externa cancelada."));consent.show();
+    }
+    private void sendGeneralQuestion(VoiceBookingDialog chat,String question,String endpoint,String token){
+        final org.json.JSONArray history=chat.cloudAllowed()?chat.cloudHistory():new org.json.JSONArray();
+        new Thread(()->{
+            HttpURLConnection c=null;
+            try{
+                c=(HttpURLConnection)new URL(endpoint).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(12000);c.setReadTimeout(75000);c.setRequestMethod("POST");c.setDoOutput(true);
+                c.setRequestProperty("Authorization","Bearer "+token);c.setRequestProperty("Content-Type","application/json");
+                JSONObject req=new JSONObject().put("mode","chat").put("message",question).put("history",history);
+                try(OutputStream out=c.getOutputStream()){out.write(req.toString().getBytes(StandardCharsets.UTF_8));}
+                int code=c.getResponseCode();if(code!=200)throw new IOException("HTTP "+code);
+                StringBuilder raw=new StringBuilder();try(BufferedReader reader=new BufferedReader(new InputStreamReader(c.getInputStream(),StandardCharsets.UTF_8))){String line;while((line=reader.readLine())!=null){raw.append(line);if(raw.length()>24000)throw new IOException();}}
+                JSONObject result=new JSONObject(raw.toString());if(!"answer".equals(result.optString("status"))||result.optString("answer").trim().isEmpty())throw new IOException();
+                String answer=result.optString("answer");
+                runOnUiThread(()->chat.generalResult(question,answer));
+            }catch(Exception e){runOnUiThread(()->chat.queryResult("No pude obtener respuesta del modelo. Comprueba su configuración o cuota. "+(e.getMessage()!=null&&e.getMessage().matches("HTTP \\d+")?e.getMessage():"")));}
+            finally{if(c!=null)c.disconnect();}
+        },"Assistant-general-query").start();
     }
     private void submitVoiceBooking(VoiceBookingDialog chat,VoiceBookingFlow flow){
         if(!google.enabled()||centralEndpoint().isEmpty()){chat.finish("Conecta Google y el servidor central. No se guardó ninguna reserva.");return;}
@@ -579,7 +584,7 @@ public class MainActivity extends Activity {
             try{String url=raw.isEmpty()?"":CentralBookings.endpoint(raw);prefs.edit().putString("booking_central",url).apply();if(centralStatus!=null)centralStatus.setText("Modo central: "+(url.isEmpty()?"sin configurar":"habilitado; no guarda directamente"));toast(url.isEmpty()?"Modo directo activado":"Modo central configurado. No se permite guardar sin el servidor.");}catch(Exception e){toast("Introduce el origen HTTPS del Worker propio, sin rutas ni parámetros.");}
         }).show();
     }
-    private void settings(){LinearLayout l=vertical();l.setPadding(dp(20),dp(10),dp(20),dp(10));EditText endpoint=field("https://...workers.dev",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);endpoint.setText(prefs.getString("endpoint",""));EditText token=field("Token de acceso al servidor",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);token.setText(prefs.getString("token",""));add(l,endpoint);add(l,token);new AlertDialog.Builder(this).setTitle("API Gemini opcional").setView(l).setNegativeButton("Cancelar",null).setPositiveButton("Guardar",(a,b)->{String url=val(endpoint);if(!url.isEmpty()&&!url.startsWith("https://")){toast("Se requiere HTTPS.");return;}prefs.edit().putString("endpoint",url).putString("token",val(token)).apply();toast("Configuración guardada.");}).show();}
+    private void settings(){LinearLayout l=vertical();l.setPadding(dp(20),dp(10),dp(20),dp(10));EditText endpoint=field("https://...workers.dev",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);endpoint.setText(prefs.getString("endpoint",""));EditText token=field("Token de acceso al servidor",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);token.setText(prefs.getString("token",""));add(l,text("Conecta el Worker taxireserva-ai con su URL HTTPS y token privado. El servidor admite GLM-4.7-Flash en Workers AI o Gemini.",13,INK,false));add(l,endpoint);add(l,token);new AlertDialog.Builder(this).setTitle("Conectar modelo de inteligencia artificial").setView(l).setNegativeButton("Cancelar",null).setPositiveButton("Guardar",(a,b)->{String url=val(endpoint);if(!url.isEmpty()&&!url.startsWith("https://")){toast("Se requiere HTTPS.");return;}prefs.edit().putString("endpoint",url).putString("token",val(token)).apply();toast("Configuración guardada.");}).show();}
     private void interpret(){String message=val(prompt),endpoint=prefs.getString("endpoint",""),token=prefs.getString("token","");if(busy)return;if(message.isEmpty()){toast("Escribe o dicta un mensaje.");return;}if(endpoint.isEmpty()||token.isEmpty()){localDraft(message);return;}new AlertDialog.Builder(this).setTitle("Enviar mensaje a Gemini").setMessage("El texto se enviará al servidor configurado y a Google Gemini. Evita datos personales innecesarios. No se guardará ningún viaje automáticamente.").setNegativeButton("Cancelar",null).setPositiveButton("Continuar",(x,y)->{busy=true;new Thread(()->{HttpURLConnection c=null;try{c=(HttpURLConnection)new URL(endpoint).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(30000);c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Authorization","Bearer "+token);JSONObject request=new JSONObject().put("message",message);try(OutputStream s=c.getOutputStream()){s.write(request.toString().getBytes(StandardCharsets.UTF_8));}int code=c.getResponseCode();if(code!=200)throw new IOException("HTTP "+code);StringBuilder raw=new StringBuilder();try(BufferedReader r=new BufferedReader(new InputStreamReader(c.getInputStream(),StandardCharsets.UTF_8))){String line;while((line=r.readLine())!=null){raw.append(line);if(raw.length()>20000)throw new IOException("Respuesta demasiado grande");}}JSONObject j=new JSONObject(raw.toString());runOnUiThread(()->{busy=false;if(isFinishing())return;applyDraft(j);});}catch(Exception e){runOnUiThread(()->{busy=false;toast("Gemini no respondió: "+e.getMessage());});}finally{if(c!=null)c.disconnect();}}).start();}).show();}
     private String jsonText(JSONObject j,String key){return j.isNull(key)?"":j.optString(key,"");}
     private void applyDraft(JSONObject j){if(j.optString("status").equals("clarify")){toast(j.optString("question","Faltan datos del viaje."));return;}try{if(!j.optString("status").equals("draft"))throw new Exception();LocalDateTime a=LocalDateTime.parse(j.getString("start")),b=LocalDateTime.parse(j.getString("end"));if(!b.isAfter(a))throw new Exception();origin.setText(jsonText(j,"origin"));destination.setText(jsonText(j,"destination"));passengers.setText(jsonText(j,"passengers"));price.setText(jsonText(j,"price"));notes.setText(jsonText(j,"notes"));start=a;end=b;departureConfirmed=true;driver.setText("");updateTimes();showPage(3);toast("Borrador preparado. Revisa los campos y confirma.");}catch(Exception e){toast("Gemini devolvió datos incompletos o inválidos. No se guardó nada.");}}
