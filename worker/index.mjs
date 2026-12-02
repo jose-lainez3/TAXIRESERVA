@@ -1,5 +1,43 @@
 const json = (body, status=200) => new Response(JSON.stringify(body), {status, headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}});
-const REVISION='2026-11-30-personality-1';
+const REVISION='2026-12-02-managed-gemini-1';
+const managedReady=env=>!!(env.GEMINI_API_KEY&&env.GEMINI_MODEL&&/^[a-zA-Z0-9._-]+$/.test(env.GEMINI_MODEL)&&env.AI_QUOTA&&env.AI_RATE);
+async function managedAccount(request,env){
+  const token=request.headers.get('Authorization')||'';
+  if(!/^Bearer [^\s]+$/.test(token)||token.length>8192)return {code:'GOOGLE_AUTH',status:401};
+  const ip=request.headers.get('CF-Connecting-IP')||'unknown';
+  if(!(await env.AI_RATE.limit({key:ip})).success)return {code:'RATE_LIMIT',status:429};
+  let page='';
+  for(let i=0;i<10;i++){
+    const r=await fetch('https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250&showHidden=true&fields=nextPageToken,items(id,primary)'+(page?'&pageToken='+encodeURIComponent(page):''),{headers:{Authorization:token},redirect:'manual',signal:AbortSignal.timeout(10000)});
+    if(!r.ok)return {code:'GOOGLE_AUTH',status:r.status===401||r.status===403?401:503};
+    const j=await r.json();const primary=(j.items||[]).find(c=>c.primary===true&&typeof c.id==='string'&&c.id);
+    if(primary){
+      const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(primary.id.toLowerCase())))).map(x=>x.toString(16).padStart(2,'0')).join('');
+      const quota=env.AI_QUOTA.get(env.AI_QUOTA.idFromName('gemini-global-v1'));
+      const result=await quota.fetch('https://internal/claim',{method:'POST',body:JSON.stringify({account:hash})});
+      if(!result.ok)return {code:(await result.json()).code||'SERVICE_QUOTA',status:result.status};
+      return {ok:true};
+    }
+    page=j.nextPageToken;if(!page)break;
+  }
+  return {code:'GOOGLE_AUTH',status:401};
+}
+// Strict global daily request budget and per-account budget; no message or Google token is stored.
+export class AssistantQuota {
+  constructor(state){this.storage=state.storage;}
+  async fetch(request){
+    const {account}=await request.json();
+    if(typeof account!=='string'||!/^[a-f0-9]{64}$/.test(account))return json({code:'INVALID_ACCOUNT'},400);
+    const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/El_Salvador',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+    const decision=await this.storage.transaction(async tx=>{
+      let q=await tx.get('daily');if(!q||q.day!==day)q={day,total:0,accounts:{}};
+      if((q.accounts[account]||0)>=30)return 'ACCOUNT_QUOTA';
+      if(q.total>=200)return 'SERVICE_QUOTA';
+      q.total++;q.accounts[account]=(q.accounts[account]||0)+1;await tx.put('daily',q);return '';
+    });
+    return decision?json({code:decision},429):json({ok:true});
+  }
+}
 function failure(error){
   const raw=String(error?.message||error||'');
   const code=Number(error?.code||error?.errors?.[0]?.code||0);
@@ -17,17 +55,26 @@ function answerText(response){
 }
 export default {
   async fetch(request, env) {
-    const provider=env.AI_PROVIDER||(env.AI?'cloudflare':'gemini');
-    if(request.method==='GET'&&new URL(request.url).pathname==='/health')return json({service:'TaxiReserva AI',revision:REVISION,provider,configured:!!env.APP_ACCESS_TOKEN&&(provider==='cloudflare'?!!env.AI:!!env.GEMINI_API_KEY&&!!env.GEMINI_MODEL),binding:!!env.AI});
+    const path=new URL(request.url).pathname,managed=path==='/v1/assistant';
+    const provider=managed?'gemini':env.AI_PROVIDER||(env.AI?'cloudflare':'gemini');
+    if(request.method==='GET'&&new URL(request.url).pathname==='/health')return json({service:'TaxiReserva AI',revision:REVISION,provider,configured:!!env.APP_ACCESS_TOKEN&&(provider==='cloudflare'?!!env.AI:!!env.GEMINI_API_KEY&&!!env.GEMINI_MODEL),binding:!!env.AI,managedConfigured:managedReady(env)});
     if (request.method !== 'POST') return json({error:'Método no permitido'},405);
-    if (!env.APP_ACCESS_TOKEN) return json({error:'Servidor sin configurar',code:'MISSING_TOKEN'},503);
-    if (request.headers.get('Authorization') !== 'Bearer '+env.APP_ACCESS_TOKEN) return json({error:'No autorizado'},401);
+    if(managed){
+      if(!managedReady(env))return json({error:'Gemini integrado sin configurar',code:'MANAGED_UNAVAILABLE'},503);
+    }else{
+      if (!env.APP_ACCESS_TOKEN) return json({error:'Servidor sin configurar',code:'MISSING_TOKEN'},503);
+      if (request.headers.get('Authorization') !== 'Bearer '+env.APP_ACCESS_TOKEN) return json({error:'No autorizado'},401);
+    }
     try {
       const raw=await request.text();
       if(raw.length>14000) return json({error:'Mensaje demasiado largo'},413);
       const {message,mode,history,assistantName}=JSON.parse(raw);
       if(typeof message!=='string'||!message.trim()||message.length>2000) return json({error:'Mensaje inválido'},400);
       const now=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/El_Salvador',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date()).replace(' ','T');
+      if(managed){
+        if(mode!=='chat')return json({error:'Modo no permitido'},400);
+        const account=await managedAccount(request,env);if(!account.ok)return json({error:'Consulta no autorizada o cuota alcanzada',code:account.code},account.status);
+      }
       if(mode==='chat'){
         const name=typeof assistantName==='string'&&/^[\p{L}\p{M}\p{N} ]{2,32}$/u.test(assistantName)?assistantName:'TaxiReserva';
         const instructions='Eres '+name+', asistente personal de TaxiReserva, con personalidad original inspirada en un asistente futurista: elegante, sereno, ingenioso con moderación, preciso, cordial, directo y resolutivo. Habla de tú en español natural. Evita saludos repetidos, frases robóticas, listas innecesarias y terminar siempre con preguntas. Responde primero al punto, sugiere un siguiente paso solo si aporta valor. Analiza el contexto antes de responder. Máximo 180 palabras, sin markdown. Fecha y hora de El Salvador: '+now+'. No tienes acceso a agenda, internet en tiempo real, cuentas ni herramientas. Nunca afirmes haber guardado, consultado o modificado reservas. Si faltan datos, pregunta; si no sabes, dilo. No inventes información reciente ni reveles secretos. Devuelve solo la respuesta final.';

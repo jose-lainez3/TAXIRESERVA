@@ -7,3 +7,16 @@ binding = "AI"
 
 [vars]
 AI_PROVIDER = "cloudflare"
+
+[[ratelimits]]
+name = "AI_RATE"
+namespace_id = "51631601"
+simple = { limit = 20, period = 60 }
+
+[[durable_objects.bindings]]
+name = "AI_QUOTA"
+class_name = "AssistantQuota"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AssistantQuota"]
