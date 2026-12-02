@@ -134,15 +134,18 @@ public final class WakeService extends Service {
         if(keyguard==null||power==null){pauseForLock();return;}
         boolean lockedNow=keyguard.isKeyguardLocked()||!power.isInteractive();if(lockedNow&&!listenLocked(this)){pauseForLock();return;}
         pending=lockedNow?"":command;pendingUntil=SystemClock.elapsedRealtime()+120000L;
+        boolean quick=!lockedNow&&getSharedPreferences("agenda",MODE_PRIVATE).getBoolean("wa_experiment",true)&&ClipboardCommand.matches(command);
+        Intent quickIntent=new Intent(this,QuickClipboardActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("voice_confirmation",true).putExtra("restore_wake",true);
+        PendingIntent target=quick?PendingIntent.getActivity(this,7110,quickIntent,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE):openPending();
         if(notificationsAvailable(this)){
             Notification alert=new Notification.Builder(this,ALERT_CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setContentTitle(name+" te está esperando").setContentText(lockedNow?"Desbloquea el teléfono y toca para conversar.":"Toca para conversar por voz.")
-                .setContentIntent(openPending()).setAutoCancel(true).setTimeoutAfter(120000L).setVisibility(Notification.VISIBILITY_PRIVATE).build();
+                .setContentIntent(target).setAutoCancel(true).setTimeoutAfter(120000L).setVisibility(Notification.VISIBILITY_PRIVATE).build();
             notifications.notify(ALERT_ID,alert);
         }
         boolean canOpen=!lockedNow&&(visible||(getSharedPreferences("agenda",MODE_PRIVATE).getBoolean("wake_auto_open",false)&&Settings.canDrawOverlays(this)));
         finish("Frase detectada. Abre el chat para continuar.");
-        if(canOpen)try{startActivity(openIntent());}catch(Exception ignored){/* The notification is the fallback. */}
+        if(canOpen)try{startActivity(quick?quickIntent:openIntent());if(quick){pending=null;pendingUntil=0;if(notifications!=null)notifications.cancel(ALERT_ID);}}catch(Exception ignored){/* The notification is the fallback. */}
     }
     @android.annotation.SuppressLint("MissingPermission")
     private void notifyStopped(String message){

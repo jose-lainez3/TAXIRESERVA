@@ -25,7 +25,7 @@ import java.util.*;
 
 final class VoiceBookingDialog {
     static final int REQUEST_CODE=74, MICROPHONE_PERMISSION=75;
-    interface Host {void submit(VoiceBookingDialog chat,VoiceBookingFlow flow);void query(VoiceBookingDialog chat,AgendaAssistant.Query query,String text); }
+    interface Host {void submit(VoiceBookingDialog chat,VoiceBookingFlow flow);void query(VoiceBookingDialog chat,AgendaAssistant.Query query,String text);void clipboard(VoiceBookingDialog chat); }
     private final Activity activity;
     private final Host host;
     private final ZoneId zone=ZoneId.of("America/El_Salvador");
@@ -314,6 +314,7 @@ final class VoiceBookingDialog {
         autoPending=false;generation++;stopNative();silentRetries=0;if(tts!=null)tts.stop();bubble(s,true);
         LocalDateTime now=LocalDateTime.now(zone);
         String n=AgendaAssistant.norm(s);
+        if(flow.step==VoiceBookingFlow.Step.REQUEST&&ClipboardCommand.matches(s)){host.clipboard(this);return;}
         if(n.matches("no gracias|nada mas|eso es todo|cerrar|salir|hasta luego")){dialog.dismiss();return;}
         if(n.matches("gracias|muchas gracias|perfecto gracias")){ask("Con gusto. Estoy a tu disposición.",true);return;}
         if(n.matches("olvida la conversacion|borra el contexto|desactiva la ia externa")){while(generalHistory.length()>0)generalHistory.remove(0);cloudAllowed=false;queryResult("He borrado el contexto temporal de esta sesión y desactivado el permiso de IA externa.");return;}
