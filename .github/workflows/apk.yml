@@ -96,6 +96,11 @@ jobs:
               assert z.testzip() is None
           PY
           sha256sum app/src/main/assets/vosk-es-0.42.zip
+      - name: Test WhatsApp import and message templates
+        run: |
+          mkdir -p "$RUNNER_TEMP/whatsapp-tests"
+          javac -d "$RUNNER_TEMP/whatsapp-tests" app/src/main/java/com/taxisurfcity/agenda/TripParser.java app/src/main/java/com/taxisurfcity/agenda/WhatsAppText.java tests/WhatsAppTextTest.java
+          java -cp "$RUNNER_TEMP/whatsapp-tests" com.taxisurfcity.agenda.WhatsAppTextTest
       - name: Build signed production APK
         run: |
           gradle --no-daemon lintRelease assembleRelease
