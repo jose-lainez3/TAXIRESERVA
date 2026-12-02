@@ -8,4 +8,12 @@
         <item name="android:windowBackground">#10241F</item>
         <item name="android:colorControlNormal">#B8CEC5</item>
     </style>
+    <style name="QuickBookingTheme" parent="android:style/Theme.Material.Dialog.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#EDC16B</item>
+        <item name="android:windowBackground">#10241F</item>
+        <item name="android:windowMinWidthMajor">85%</item>
+        <item name="android:windowMinWidthMinor">95%</item>
+        <item name="android:backgroundDimEnabled">true</item>
+    </style>
 </resources>

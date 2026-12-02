@@ -101,6 +101,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/whatsapp-tests"
           javac -d "$RUNNER_TEMP/whatsapp-tests" app/src/main/java/com/taxisurfcity/agenda/TripParser.java app/src/main/java/com/taxisurfcity/agenda/WhatsAppText.java tests/WhatsAppTextTest.java
           java -cp "$RUNNER_TEMP/whatsapp-tests" com.taxisurfcity.agenda.WhatsAppTextTest
+      - name: Test quick booking from shared messages
+        run: |
+          mkdir -p "$RUNNER_TEMP/quick-booking-tests"
+          javac -d "$RUNNER_TEMP/quick-booking-tests" app/src/main/java/com/taxisurfcity/agenda/TripParser.java app/src/main/java/com/taxisurfcity/agenda/WhatsAppText.java app/src/main/java/com/taxisurfcity/agenda/QuickBookingText.java tests/QuickBookingTextTest.java
+          java -cp "$RUNNER_TEMP/quick-booking-tests" com.taxisurfcity.agenda.QuickBookingTextTest
       - name: Build signed production APK
         run: |
           gradle --no-daemon lintRelease assembleRelease
